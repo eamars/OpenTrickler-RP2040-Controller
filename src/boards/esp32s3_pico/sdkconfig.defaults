@@ -1,0 +1,41 @@
+# The Waveshare ESP32-S3-Pico (ADR-007): ESP-IDF's settings, made into the build folder's sdkconfig
+# (cmake/ot_idf_project.cmake). What the Pico's FreeRTOSConfig.h, lwipopts.h and mbedtls_config.h say for the Pico is
+# said here for this board, where ESP-IDF lets it be.
+CONFIG_IDF_TARGET="esp32s3"
+
+# The chip at its full 240 MHz (ESP-IDF starts at 160), its flash on all four lines, as its eFuses say it is wired
+# (ADR-007, gate 1: a W25Q128 on quad lines)
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+
+# The flash: its two slots end past 8 MB, so the image's header says 16 MB, the table's need. The firmware reads the
+# chip's own size at the start (M1)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="src/boards/esp32s3_pico/partitions.csv"
+
+# The PSRAM: the S3R2's quad kind (ADR-007, gate 1), its size found at the start; a chip with none still starts, and
+# says so (M2). Taken only where asked for by its capability (M3): nothing of ours is placed there yet
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_TYPE_AUTO=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+
+# The console on the S3's own USB, its Serial/JTAG port (T2)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# The start-up runs in ESP-IDF's main task, where the Pico runs it before its scheduler: room for it
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# FreeRTOS as the Pico's FreeRTOSConfig.h has it: a 1 ms tick; each stack's last words checked at a switch; the tasks'
+# table, for `stats tasks`
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+
+# lwIP's counts, for `net`, as the Pico's lwipopts.h has them
+CONFIG_LWIP_STATS=y
+
+# No Bluetooth (ADR-007: not in this ADR)
+CONFIG_BT_ENABLED=n

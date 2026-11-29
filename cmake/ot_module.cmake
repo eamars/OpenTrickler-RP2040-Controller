@@ -84,6 +84,9 @@ function(ot_module)
         target_link_libraries(ot_${name} INTERFACE ${arg_REQUIRES})
     endif()
     add_library(ot::${name} ALIAS ot_${name})
+    # The module's target, for what its build file says of it after the call: ot_<name> here, ESP-IDF's own name for
+    # a component's library under ESP-IDF (ot_module_idf.cmake)
+    set(OT_MODULE_TARGET ot_${name} PARENT_SCOPE)
 endfunction()
 
 # CMake defines the WHOLE_ARCHIVE link feature for the systems it knows; the Pico SDK's toolchain file names its
@@ -118,13 +121,15 @@ endfunction()
 
 # The board's list, as this build carries it: each part a build may leave out taken out where its option is off or
 # its board does not list it. Sets, in the caller's scope, OT_BOARD_MODULES as carried and OT_FEATURES_CARRIED (the
-# parts' modules carried, which the start-up's wiring requires); gives the image FEATURE_<NAME> 1 or 0; prints the
+# parts' modules carried, which the start-up's wiring requires) and OT_FEATURE_DEFINITIONS (FEATURE_<NAME>=1 or 0,
+# which an ESP-IDF build gives every module; ADR-007); gives the image, where one is named, the same; prints the
 # `Features:` line; and makes the table the unit's `features` is made from, in this build's folder (ot::features,
 # ot_features.h): a build of each board in its own folder, each with its own.
 function(ot_board_resolve image)
     get_property(features GLOBAL PROPERTY OT_FEATURES)
     set(modules ${OT_BOARD_MODULES})
     set(carried "")
+    set(definitions "")
     set(said "")
     set(table "")
     foreach(name IN LISTS features)
@@ -138,7 +143,10 @@ function(ot_board_resolve image)
             set(present 0)
             list(REMOVE_ITEM modules ${module})
         endif()
-        target_compile_definitions(${image} PRIVATE FEATURE_${upper}=${present})
+        list(APPEND definitions FEATURE_${upper}=${present})
+        if (image)
+            target_compile_definitions(${image} PRIVATE FEATURE_${upper}=${present})
+        endif()
         list(APPEND said "${name}=${present}")
         string(REPLACE "\\" "\\\\" about "${about}")
         string(REPLACE "\"" "\\\"" about "${about}")
@@ -172,6 +180,7 @@ ${table}    {NULL, false, NULL},
     target_include_directories(ot_features INTERFACE "${CMAKE_BINARY_DIR}/generated")
     set(OT_BOARD_MODULES ${modules} PARENT_SCOPE)
     set(OT_FEATURES_CARRIED ${carried} PARENT_SCOPE)
+    set(OT_FEATURE_DEFINITIONS ${definitions} PARENT_SCOPE)
 endfunction()
 
 # A place only one module of a build can fill (ADR-006, gate 9): the chip's side of the platform, the screen's view.
@@ -189,11 +198,11 @@ function(ot_check_places)
         list(LENGTH fillers count)
         if (count EQUAL 0)
             message(FATAL_ERROR "The board's list has no module for the ${place}: a build has one "
-                                "(src/boards/${PICO_BOARD}/board.cmake)")
+                                "(src/boards/<board>/board.cmake)")
         elseif (count GREATER 1)
             list(JOIN fillers ", " fillers)
             message(FATAL_ERROR "The board's list has ${count} modules for the ${place} (${fillers}): a build has "
-                                "one (src/boards/${PICO_BOARD}/board.cmake)")
+                                "one (src/boards/<board>/board.cmake)")
         endif()
     endforeach()
 endfunction()

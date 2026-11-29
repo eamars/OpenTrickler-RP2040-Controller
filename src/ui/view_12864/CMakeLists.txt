@@ -17,4 +17,4 @@ add_custom_command(
             ${MENU_FONTS_BDF}/helvB18.bdf:menu_font_figure ${MENU_FONTS_BDF}/claude_chan.txt:menu_font_chan:art
     COMMENT "Generating the menu's fonts"
 )
-target_sources(ot_view_12864 PRIVATE "${SRC_DIRECTORY}/generated/menu_fonts.c")
+target_sources(${OT_MODULE_TARGET} PRIVATE "${SRC_DIRECTORY}/generated/menu_fonts.c")

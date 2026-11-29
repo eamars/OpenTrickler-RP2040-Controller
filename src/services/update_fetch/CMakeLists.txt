@@ -26,4 +26,4 @@ string(REPLACE "\n" "\\n\"\n    \"" https_ca_text "${https_ca_text}")
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/https/https_ca.h
      CONTENT "// Made by the update_fetch module's CMakeLists.txt from HTTPS_CA_FILES\nstatic const char https_ca_pem[] =\n    \"${https_ca_text}\";\n"
      @ONLY)
-target_include_directories(ot_update_fetch PRIVATE ${CMAKE_BINARY_DIR}/https)
+target_include_directories(${OT_MODULE_TARGET} PRIVATE ${CMAKE_BINARY_DIR}/https)

@@ -13,6 +13,8 @@
 #include "dhcpserver.h"
 #include "dnsserver.h"
 #include "lwip/apps/mdns.h"
+#include "lwip/memp.h"
+#include "lwip/stats.h"
 
 #define CHIP_NET_SERVICES_MAX 4
 
@@ -216,4 +218,37 @@ void chip_net_announce(const char *host_name, const chip_net_service_t *services
 
 void chip_net_led(bool on) {
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);
+}
+
+
+// lwIP's own counts: its heap, and each pool's (LWIP_STATS, lwipopts.h)
+bool chip_net_pool(chip_net_pool_id_t pool, chip_net_pool_t *counts) {
+    const struct stats_mem *mem;
+    switch (pool) {
+        case CHIP_NET_HEAP:
+            mem = &lwip_stats.mem;
+            break;
+        case CHIP_NET_TCP_PCB:
+            mem = lwip_stats.memp[MEMP_TCP_PCB];
+            break;
+        case CHIP_NET_TCP_SEG:
+            mem = lwip_stats.memp[MEMP_TCP_SEG];
+            break;
+        case CHIP_NET_PBUF:
+            mem = lwip_stats.memp[MEMP_PBUF];
+            break;
+        case CHIP_NET_PBUF_POOL:
+            mem = lwip_stats.memp[MEMP_PBUF_POOL];
+            break;
+        case CHIP_NET_NETCONN:
+            mem = lwip_stats.memp[MEMP_NETCONN];
+            break;
+        default:
+            return false;
+    }
+    counts->used = mem->used;
+    counts->max = mem->max;
+    counts->size = mem->avail;
+    counts->err = mem->err;
+    return true;
 }

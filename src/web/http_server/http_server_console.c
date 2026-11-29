@@ -6,9 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "lwip/stats.h"
-#include "lwip/memp.h"
-
+#include "chip_net.h"
 #include "http_server.h"
 #include "remote_control.h"
 
@@ -16,12 +14,12 @@
 // The pools `net` reports: those every web connection takes from
 static const struct {
     const char *name;
-    memp_t pool;
+    chip_net_pool_id_t pool;
 } remote_control_net_pools[] = {
-    {"tcp_pcb", MEMP_TCP_PCB},
-    {"tcp_seg", MEMP_TCP_SEG},
-    {"pbuf", MEMP_PBUF},
-    {"pbuf_pool", MEMP_PBUF_POOL},
+    {"tcp_pcb", CHIP_NET_TCP_PCB},
+    {"tcp_seg", CHIP_NET_TCP_SEG},
+    {"pbuf", CHIP_NET_PBUF},
+    {"pbuf_pool", CHIP_NET_PBUF_POOL},
 };
 
 
@@ -43,23 +41,33 @@ static bool remote_control_net(const char *args, char *reply, size_t reply_size,
         return true;
     }
     // lwIP's heap and pools (ADR-003, gate 1): in use now, the most ever in use, the size, and the allocations
-    // that failed. Read without lwIP's lock: counters, only read here
-    size_t len = snprintf(reply, reply_size, "@ok net heap_used=%u heap_max=%u heap_size=%u heap_err=%lu",
-                          (unsigned) lwip_stats.mem.used,
-                          (unsigned) lwip_stats.mem.max,
-                          (unsigned) lwip_stats.mem.avail,
-                          (unsigned long) lwip_stats.mem.err);
+    // that failed, as the chip's lwIP counts them (chip_net.h): one it does not count is said to be so
+    chip_net_pool_t counts;
+    size_t len;
+    if (chip_net_pool(CHIP_NET_HEAP, &counts)) {
+        len = snprintf(reply, reply_size, "@ok net heap_used=%u heap_max=%u heap_size=%u heap_err=%lu",
+                       (unsigned) counts.used,
+                       (unsigned) counts.max,
+                       (unsigned) counts.size,
+                       (unsigned long) counts.err);
+    }
+    else {
+        len = snprintf(reply, reply_size, "@ok net heap=uncounted");
+    }
     for (size_t idx = 0; idx < sizeof(remote_control_net_pools) / sizeof(remote_control_net_pools[0]); idx += 1) {
-        const struct stats_mem *pool = lwip_stats.memp[remote_control_net_pools[idx].pool];
         const char *name = remote_control_net_pools[idx].name;
         if (len >= reply_size) {
             break;
         }
+        if (!chip_net_pool(remote_control_net_pools[idx].pool, &counts)) {
+            len += snprintf(reply + len, reply_size - len, " %s=uncounted", name);
+            continue;
+        }
         len += snprintf(reply + len, reply_size - len, " %s_used=%u %s_max=%u %s_size=%u %s_err=%lu",
-                        name, (unsigned) pool->used,
-                        name, (unsigned) pool->max,
-                        name, (unsigned) pool->avail,
-                        name, (unsigned long) pool->err);
+                        name, (unsigned) counts.used,
+                        name, (unsigned) counts.max,
+                        name, (unsigned) counts.size,
+                        name, (unsigned long) counts.err);
     }
     // The event streams (ADR-008, gate 2): open now, opened and refused since the start
     http_server_stats_t server;

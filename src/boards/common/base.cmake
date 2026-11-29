@@ -96,23 +96,5 @@ list(FILTER THIRD_PARTY_OS_SOURCES EXCLUDE REGEX "/pico_standard_binary_info/sta
 set_source_files_properties(${THIRD_PARTY_OS_SOURCES} PROPERTIES
                             COMPILE_OPTIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,${TARGET_NAME}>:-Os>")
 
-# The base build: every module the firmware has (the owner, 2026-11-27: everything of today is the base build).
-# Each is a folder under src/. A module that requires one not listed here fails as CMake generates
-set(OT_BASE_MODULES
-    app/app
-    ui/menu ui/view_12864 ui/mini_12864
-    web/http_server web/api
-    console/remote_control
-    services/activity services/calibration services/calibration_method services/charge services/charge_control
-    services/charge_profiles services/cleanup services/events services/gate services/jobs services/leds services/motors services/profile services/scale
-    services/servo_gate services/settings services/storage services/system services/update services/update_fetch
-    services/wireless
-    drivers/cat24c256 drivers/scale_protocols drivers/tmc2209 drivers/uc1701
-    common/http_json common/ring
-    platform platform/rp2
-)
-
-# The parts a build may leave out (ADR-006, gate 9), each in the list above and on by default: -DFEATURE_<NAME>=OFF
-# leaves it out. The servo gate's users are handed it by the start-up's wiring, or nothing (gate.h)
-ot_feature(servo_gate services/servo_gate
-           "the shutters' servos: GET /api/v1/gate, settings/gate, the screen's Settings, Servo gate")
+# The base build's modules and the parts a build may leave out, one list for every board, a Pico's or an ESP32's
+include(${SRC_DIRECTORY}/boards/common/base_modules.cmake)
