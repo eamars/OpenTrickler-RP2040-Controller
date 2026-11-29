@@ -2,7 +2,7 @@
 
 This is the firmware for the controller of the [OpenTrickler](https://github.com/eamars/OpenTrickler), a powder trickler that weighs out a charge on a scale. It runs on a Raspberry Pi Pico W (RP2040) or Pico 2 W (RP2350) on the OpenTrickler's controller board.
 
-Join our [Discord server](https://discord.gg/ZhdThA2vrW) for help and development news.
+[![Join our Discord, help and development news](https://img.shields.io/discord/1140240291123703909?logo=discord&logoColor=white&label=Join%20our%20Discord&color=5865F2)](https://discord.gg/ZhdThA2vrW)
 
 ## What it does
 
