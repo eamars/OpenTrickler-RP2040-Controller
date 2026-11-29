@@ -36,7 +36,18 @@ void rtos_critical_exit_from_isr(UBaseType_t saved) {
 }
 
 
-// ESP-IDF's scheduler runs already: the start-up's task, ESP-IDF's main task, ends here
-void rtos_scheduler_start(void) {
+/*
+ * The scheduler's start. The start-up (app.c) ends by starting the scheduler, as the RP chips' start-up must. ESP-IDF's
+ * own start starts it before app_main (freertos/app_startup.c), and the start-up runs in its main task: the linker
+ * wraps every call (CMakeLists.txt, --wrap), ESP-IDF's own going through and the start-up's ending its task. So
+ * app.c, which the Pico builds, is as it was (ADR-007, gate 2: the owner, the Pico's images binary identical)
+ */
+void __real_vTaskStartScheduler(void);
+
+void __wrap_vTaskStartScheduler(void) {
+    if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) {
+        __real_vTaskStartScheduler();
+        return;
+    }
     vTaskDelete(NULL);
 }

@@ -346,14 +346,6 @@ void chip_net_led(bool on) {
     (void) on;
 }
 
-// ESP-IDF's lwIP takes its memory from the system heap and keeps no counts of its heap or pools (LWIP_STATS gives
-// neither): gate 5 says what the S3's `net` shows instead
-bool chip_net_pool(chip_net_pool_id_t pool, chip_net_pool_t *counts) {
-    (void) pool;
-    memset(counts, 0, sizeof(*counts));
-    return false;
-}
-
 
 // --- The image slots (update_slots.h): the chip cannot tell, so no update is taken
 

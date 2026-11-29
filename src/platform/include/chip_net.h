@@ -104,31 +104,6 @@ void chip_net_announce(const char *host_name, const chip_net_service_t *services
 // The radio's own LED (the Pico W's)
 void chip_net_led(bool on);
 
-// lwIP's heap and the pools a web connection takes from (ADR-003, gate 1), as `net` and the API's debug read show them
-typedef enum {
-    CHIP_NET_HEAP = 0,
-    CHIP_NET_TCP_PCB,
-    CHIP_NET_TCP_SEG,
-    CHIP_NET_PBUF,
-    CHIP_NET_PBUF_POOL,
-    CHIP_NET_NETCONN,
-} chip_net_pool_id_t;
-
-// A pool's counts: in use now, the most ever in use, its size, and the allocations that failed
-typedef struct {
-    uint32_t used;
-    uint32_t max;
-    uint32_t size;
-    uint32_t err;
-} chip_net_pool_t;
-
-/*
- * A pool's counts, read without lwIP's lock: counters, only read. False when this chip's lwIP does not count it: then
- * it is shown as not counted, never as zero (ADR-007, gate 2: lwIP's own counts were read outside the platform). From
- * any task
- */
-bool chip_net_pool(chip_net_pool_id_t pool, chip_net_pool_t *counts);
-
 #ifdef __cplusplus
 }
 #endif

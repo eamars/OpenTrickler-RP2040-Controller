@@ -12,6 +12,9 @@
 #include <FreeRTOS.h>
 #include <task.h>
 
+#include "lwip/stats.h"
+#include "lwip/memp.h"
+
 #include "api_v1.h"
 #include "system_control.h"
 #include "http_server.h"
@@ -30,7 +33,6 @@
 #include "wireless.h"
 
 #include "chip.h"
-#include "chip_net.h"
 
 #include "agent_guide.h"    // made from agent_guide.md as the build configures (ADR-016, gate 2)
 
@@ -107,19 +109,17 @@ static void api_v1_get_display_frame(const http_server_request_t *request, http_
 }
 
 
-// A pool of lwIP's as the chip's lwIP counts it (chip_net.h): null where it does not
-static void api_v1_json_pool(char *out, size_t room, size_t *len, const char *name, chip_net_pool_id_t pool) {
-    chip_net_pool_t counts;
+// Where lwIP counts its heap and pools (MEM_STATS, MEMP_STATS: the Pico's lwipopts.h). ESP-IDF's lwIP takes its
+// memory from the system heap and keeps neither count: there each is null, never a zero (ADR-007, gate 2)
+#if MEM_STATS && MEMP_STATS
+static void api_v1_json_pool(char *out, size_t room, size_t *len, const char *name, memp_t pool) {
+    const struct stats_mem *mem = lwip_stats.memp[pool];
     char text[112];
-    if (chip_net_pool(pool, &counts)) {
-        snprintf(text, sizeof(text), "\"%s\":{\"used\":%u,\"max\":%u,\"size\":%u,\"err\":%lu}", name,
-                 (unsigned) counts.used, (unsigned) counts.max, (unsigned) counts.size, (unsigned long) counts.err);
-    }
-    else {
-        snprintf(text, sizeof(text), "\"%s\":null", name);
-    }
+    snprintf(text, sizeof(text), "\"%s\":{\"used\":%u,\"max\":%u,\"size\":%u,\"err\":%lu}", name,
+             (unsigned) mem->used, (unsigned) mem->max, (unsigned) mem->avail, (unsigned long) mem->err);
     http_json_raw(out, room, len, text);
 }
+#endif
 
 
 // GET /api/v1/debug: figures for the soak and the proofs. Not part of v1
@@ -131,20 +131,27 @@ static void api_v1_get_debug(const http_server_request_t *request, http_server_r
     http_server_get_stats(&server);
     char text[448];     // the server's line, every count at 10 digits: about 370
 
-    snprintf(text, sizeof(text), "{\"heap_free\":%u,\"heap_min\":%u,\"net\":{", (unsigned) xPortGetFreeHeapSize(),
+#if MEM_STATS && MEMP_STATS
+    snprintf(text, sizeof(text), "{\"heap_free\":%u,\"heap_min\":%u,\"net\":{\"heap\":{\"used\":%u,\"max\":%u,"
+             "\"size\":%u,\"err\":%lu},", (unsigned) xPortGetFreeHeapSize(),
+             (unsigned) xPortGetMinimumEverFreeHeapSize(), (unsigned) lwip_stats.mem.used,
+             (unsigned) lwip_stats.mem.max, (unsigned) lwip_stats.mem.avail, (unsigned long) lwip_stats.mem.err);
+    http_json_raw(out, room, &len, text);
+    api_v1_json_pool(out, room, &len, "tcp_pcb", MEMP_TCP_PCB);
+    http_json_raw(out, room, &len, ",");
+    api_v1_json_pool(out, room, &len, "tcp_seg", MEMP_TCP_SEG);
+    http_json_raw(out, room, &len, ",");
+    api_v1_json_pool(out, room, &len, "pbuf", MEMP_PBUF);
+    http_json_raw(out, room, &len, ",");
+    api_v1_json_pool(out, room, &len, "pbuf_pool", MEMP_PBUF_POOL);
+    http_json_raw(out, room, &len, ",");
+    api_v1_json_pool(out, room, &len, "netconn", MEMP_NETCONN);
+#else
+    snprintf(text, sizeof(text), "{\"heap_free\":%u,\"heap_min\":%u,\"net\":{\"heap\":null,\"tcp_pcb\":null,"
+             "\"tcp_seg\":null,\"pbuf\":null,\"pbuf_pool\":null,\"netconn\":null", (unsigned) xPortGetFreeHeapSize(),
              (unsigned) xPortGetMinimumEverFreeHeapSize());
     http_json_raw(out, room, &len, text);
-    api_v1_json_pool(out, room, &len, "heap", CHIP_NET_HEAP);
-    http_json_raw(out, room, &len, ",");
-    api_v1_json_pool(out, room, &len, "tcp_pcb", CHIP_NET_TCP_PCB);
-    http_json_raw(out, room, &len, ",");
-    api_v1_json_pool(out, room, &len, "tcp_seg", CHIP_NET_TCP_SEG);
-    http_json_raw(out, room, &len, ",");
-    api_v1_json_pool(out, room, &len, "pbuf", CHIP_NET_PBUF);
-    http_json_raw(out, room, &len, ",");
-    api_v1_json_pool(out, room, &len, "pbuf_pool", CHIP_NET_PBUF_POOL);
-    http_json_raw(out, room, &len, ",");
-    api_v1_json_pool(out, room, &len, "netconn", CHIP_NET_NETCONN);
+#endif
     snprintf(text, sizeof(text), "},\"server\":{\"accepted\":%lu,\"requests\":%lu,\"closed_idle\":%lu,"
              "\"closed_for_room\":%lu,\"aborted_stalled\":%lu,\"refused\":%lu,\"send_no_memory\":%lu,"
              "\"send_failed\":%lu,\"stream_make_ms\":%lu,\"stream_bytes\":%lu,\"stream_failed\":%lu,\"slots_used\":%u,"

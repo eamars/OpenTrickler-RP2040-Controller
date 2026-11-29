@@ -163,7 +163,7 @@ int main()
     rc_console_init();
 
     // Start RTOS
-    rtos_scheduler_start();
+    vTaskStartScheduler();
 
     while (true)
         ;
