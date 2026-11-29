@@ -3,9 +3,10 @@
  * for each pin, each width at the timer's 14 bits (1.22 us). A width is the interface's share of the period, 65535
  * the whole, given the nearest step.
  *
- * Unlike the RP chips' one register, the two channels' widths are written one after the other, and each takes effect
- * at its channel's next period: when a period starts between the two writes, the second width comes a period (20 ms)
- * after the first (chip_servo.h's rule, the owner's word to change: ADR-007, F8).
+ * Unlike the RP chips' one register, the two widths come within a period (20 ms) of each other, not at one moment
+ * (chip_servo.h; the owner's word, ADR-007, F8): ESP-IDF's LEDC takes each channel's new width through the channel's
+ * own fade engine, a period or two after it is set, and with no servo moved about a third of the two widths set
+ * together came a period apart, however the moment of setting was chosen.
  */
 #include "chip_servo.h"
 

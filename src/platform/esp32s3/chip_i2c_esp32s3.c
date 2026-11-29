@@ -10,6 +10,11 @@
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#if RC_TEST_I2C_HELD_LOW
+#include "driver/gpio.h"
+#include "esp_rom_gpio.h"
+#include "soc/gpio_sig_map.h"
+#endif
 
 #define CHIP_I2C_BUSES 2
 #define CHIP_I2C_DEVICES 4      // the addresses spoken to on a bus: the EEPROM's (its test build's another)
@@ -47,6 +52,13 @@ void chip_i2c_open(unsigned int bus, unsigned int sda_pin, unsigned int scl_pin,
     // A device that does not answer is the caller's to report (the EEPROM's absence): the driver's own line on a
     // timeout would say it again, on every call
     esp_log_level_set("i2c.master", ESP_LOG_NONE);
+#if RC_TEST_I2C_HELD_LOW
+    // A test build (ADR-017, gate 1; ADR-007, B4): the data line driven low, as a device stuck mid-byte holds it. The
+    // pad's output is taken from the I2C to a plain low, its input left the I2C's, so the bus reads its own line held
+    // low, as the RP chips' pad override does: every call must end at its time limit
+    gpio_set_level((gpio_num_t) sda_pin, 0);
+    esp_rom_gpio_connect_out_signal(sda_pin, SIG_GPIO_OUT_IDX, false, false);
+#endif
 }
 
 

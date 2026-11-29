@@ -17,7 +17,8 @@ extern "C" {
 bool chip_servo_open(unsigned int pin0, unsigned int pin1);
 
 /*
- * Both pulses' widths, set at the same moment, each a share of the 20 ms period with 65535 the whole (the RP chips'
+ * Both pulses' widths, set at the same moment (on the ESP32-S3, within a period of each other: ADR-007, F8), each a
+ * share of the 20 ms period with 65535 the whole (the RP chips'
  * period is 65,466 counts at 125 MHz, so a width is that much the longer)
  */
 void chip_servo_set(uint16_t width0, uint16_t width1);

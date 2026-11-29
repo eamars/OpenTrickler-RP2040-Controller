@@ -406,3 +406,30 @@ The owner, the same evening, on how releases are made for several targets: "I do
 - **U3, a unit on 2.0.0 offered its own:** the release served by the local OTA server (`--no-announce`, a folder with it alone, `logs/adr007/u3_ota/`), both units asked to check: the bench's Pico W, on the v2.0.0 beta, found 2.0.0-19 by its own key (`pico_w_b`), the ESP32 by its own (`esp32s3_pico`), from the same manifest. Nothing installed; both checked again with the server stopped, nothing found, as before.
 - **U2, the Pico W given the ESP32's image:** refused before a byte was taken, `413 too_large` (1.47 MB, past its slot); the job stopped, the unit on 2.0.0 as it was.
 - These were the ADR's first Pico builds (P4, at its end): built for the release, compared with main's at the close. No Pico image was run.
+
+## Gate 7: the close
+
+The owner, 2026-11-29: "Start gate 7". Under way on `adr007_gate2`.
+
+### The owner's words, on the way
+
+- **The ESP32 ships:** asked whether the next release gives users the ESP32-S3-Pico's files, with a manual for its install by USB, "Ship, after gate 7 (Recommended)". So the release carries them (U3), and the manual and the README's lines are written at this gate.
+- **F8, the servos' one moment, changed for the ESP32:** shown that about one in three of the two widths set together reach the servos a period apart (below), "Accept one period (Recommended)". `chip_servo.h` says so: on the ESP32-S3 the two widths come within a period (20 ms) of each other.
+
+### F8: the servos' two widths
+
+A throwaway build put two more LEDC channels on the servos' timer, onto the free GPIO10, so no servo moved, and set them 900 times, each at one of the last 300 counts of a period, three times over; both channels' widths in effect (`duty_rd`) were read until each took its new one, and the period each took it in noted. **Set as the firmware sets them: 304 of 900 a period apart. With the set held off a period's last 100 us, so both updates fall in one period: 310 of 900.** The timing of the set changes nothing: ESP-IDF's `ledc_set_duty` takes a channel's new width through the channel's own fade engine (one step: `duty_num` 1, `duty_cycle` 1), which takes it a period or two after it is set, by its own phase. The guard was taken out again; the driver says what was measured. In the gate's ramp (its widths set every 1 ms over 200 to 330 ms, a servo reading its width each 20 ms) one shutter can trail the other by a period's travel, some 10% of its stroke at the default opening speed, and both are where they were sent within 40 ms of the last set. The other way, the MCPWM (two outputs of one operator, as the RP chips' one slice), was offered and not chosen.
+
+### The test builds the ESP32 lacked (B4)
+
+- **`RC_TEST_SAVE_CUT`'s hook fixed** (`common.c`, in the test build's own lines): it told the start's own save from a person's by the scheduler not yet running, which holds on the RP chips and not on ESP-IDF, whose start runs in a task. A load now marks its own saves, and the hook cuts only a save no load made: the same on both chips. On the ESP32: powder 0 renamed and stored, the store cut after three pages by a restart; the next start finished it from the spare slot ("a save the power cut short, finished from the spare slot"), that save not cut; the start after read the record whole, the new name kept. The name put back from the normal image and stored.
+- **`RC_TEST_I2C_HELD_LOW` on the ESP32** (`chip_i2c_esp32s3.c`): the data line's pad taken from the I2C to a plain low by the GPIO matrix, its input left the I2C's, so the bus reads its own line held low, as the RP chips' pad override does. The start's probe of the EEPROM ended at its limit, 5.0 s (five bytes at 1 s each: ESP-IDF takes a whole transfer's limit, as `chip_i2c.h` says, where the RP chips end at the first byte's 1 s); the start went on as with no chip, every module on its defaults, the chip left as it is; "Faults at the start" the main menu's first row, its notice "Settings memory: It does not answer"; `eeprom_kb=0`.
+- The settings after both, through the console, against gate 5's last copy: `VERDICT PASS`, 25 resources.
+
+### T2: the console's two lost replies
+
+Looked at, not fixed. ESP-IDF's console writes through its USB driver's ring of 2 KB (`usb_serial_jtag_vfs.c`): a character that finds no room waits 50 ms, then every character is dropped until one finds room again, so a reply is lost whenever the PC reads nothing from the port for 50 ms. The PC's side never stops reading for its own sake: `esp_link.py`'s reader takes no lock and its writes are outside the lock. Two lost in some 10,000 commands, a test run's failure and nothing of a user's: no user reads the console. If it is to be followed: count the drops in our copy of the console's component and show them in `stats`, so a lost reply tells itself from a lost command.
+
+### M5: the budgets in CI
+
+ESP-IDF's own size tool (`python -m esp_idf_size`, ESP-IDF's) reads the ESP32's map in CI's ESP32 job, into the job summary and the log: flash and RAM by the S3's memory types (flash code and data, DIRAM, IRAM, RTC), then by archive, each of our modules a component and its archive named for its folder (`libmenu.a`, `libapi.a`). **Not `size_report.py` taught ESP-IDF's map, as M5 planned:** the S3's image lies in five memory types, two of them copied from flash at the start, and the flash's data window shares its addresses with the PSRAM's; ESP-IDF's tool reads them by its own linker's memory types, which ours would have had to learn. The heap's low marks at run time are the unit's, as on the Pico (`stats`). The image (Debug): flash code 1,027,830 bytes, flash data 311,264, DIRAM 181,831 of 341,760, IRAM 16,384 of 16,384.
