@@ -2,21 +2,17 @@
  * The platform's interfaces this chip does not give yet (ADR-007, gate 2): each answers as a part that is not there,
  * as the firmware already handles one (no EEPROM, no radio, no driver, no step pulses), so its own fail-early paths
  * run. Each says so once, with the gate that brings it. A part moves out of this file into its own as its gate builds
- * it: the pins, the I2C, the SPI and the LED strips (gate 3); the serial ports, the step pulses, the servos and the
- * fault's stop (gate 4); the network (gate 5); the image slots (gate 6).
+ * it: the pins, the I2C, the SPI and the LED strips went in gate 3; the serial ports, the step pulses, the servos and
+ * the fault's stop come in gate 4; the network, the board's LED with it, in gate 5; the image slots in gate 6.
  */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "chip_gpio.h"
-#include "chip_i2c.h"
-#include "chip_leds.h"
 #include "chip_net.h"
 #include "chip_serial.h"
 #include "chip_servo.h"
-#include "chip_spi.h"
 #include "fault_handler.h"
 #include "step_pulses.h"
 #include "update_slots.h"
@@ -26,11 +22,7 @@
 
 
 typedef enum {
-    ABSENT_GPIO = 0,
-    ABSENT_I2C,
-    ABSENT_SPI,
-    ABSENT_LEDS,
-    ABSENT_SERIAL,
+    ABSENT_SERIAL = 0,
     ABSENT_STEP_PULSES,
     ABSENT_SERVO,
     ABSENT_FAULT_STOP,
@@ -43,10 +35,6 @@ static const struct {
     const char *name;
     int gate;
 } absent_parts[ABSENT_COUNT] = {
-    [ABSENT_GPIO] = {"the pins", 3},
-    [ABSENT_I2C] = {"the I2C", 3},
-    [ABSENT_SPI] = {"the SPI", 3},
-    [ABSENT_LEDS] = {"the LED strips", 3},
     [ABSENT_SERIAL] = {"the serial ports", 4},
     [ABSENT_STEP_PULSES] = {"the step pulses", 4},
     [ABSENT_SERVO] = {"the servos", 4},
@@ -63,103 +51,6 @@ static void absent_say(absent_part_t part) {
         absent_said[part] = true;
         printf("ESP32-S3: %s not here yet (ADR-007, gate %d)\n", absent_parts[part].name, absent_parts[part].gate);
     }
-}
-
-
-// --- The pins (chip_gpio.h): nothing driven, every input low, no edge watched
-
-void chip_gpio_output(unsigned int pin, bool level) {
-    (void) pin;
-    (void) level;
-    absent_say(ABSENT_GPIO);
-}
-
-void chip_gpio_put(unsigned int pin, bool level) {
-    (void) pin;
-    (void) level;
-}
-
-void chip_gpio_input(unsigned int pin, bool pull_up) {
-    (void) pin;
-    (void) pull_up;
-    absent_say(ABSENT_GPIO);
-}
-
-bool chip_gpio_get(unsigned int pin) {
-    (void) pin;
-    return false;
-}
-
-bool chip_gpio_on_edges(unsigned int pin, unsigned int edges, chip_gpio_edge_fn on_edge) {
-    (void) pin;
-    (void) edges;
-    (void) on_edge;
-    absent_say(ABSENT_GPIO);
-    return false;
-}
-
-
-// --- The I2C (chip_i2c.h): no device answers, so the EEPROM reads as not reachable
-
-void chip_i2c_open(unsigned int bus, unsigned int sda_pin, unsigned int scl_pin, uint32_t rate_hz, bool pull_ups) {
-    (void) bus;
-    (void) sda_pin;
-    (void) scl_pin;
-    (void) rate_hz;
-    (void) pull_ups;
-    absent_say(ABSENT_I2C);
-}
-
-bool chip_i2c_write(unsigned int bus, uint8_t addr, const uint8_t *data, size_t len) {
-    (void) bus;
-    (void) addr;
-    (void) data;
-    (void) len;
-    return false;
-}
-
-bool chip_i2c_write_read(unsigned int bus, uint8_t addr, const uint8_t *out, size_t out_len, uint8_t *in,
-                         size_t in_len) {
-    (void) bus;
-    (void) addr;
-    (void) out;
-    (void) out_len;
-    (void) in;
-    (void) in_len;
-    return false;
-}
-
-
-// --- The SPI (chip_spi.h): the display is sent nothing
-
-void chip_spi_open(unsigned int bus, unsigned int sck_pin, unsigned int tx_pin, uint32_t rate_hz) {
-    (void) bus;
-    (void) sck_pin;
-    (void) tx_pin;
-    (void) rate_hz;
-    absent_say(ABSENT_SPI);
-}
-
-void chip_spi_write(unsigned int bus, const uint8_t *data, size_t len) {
-    (void) bus;
-    (void) data;
-    (void) len;
-}
-
-
-// --- The LED strips (chip_leds.h)
-
-bool chip_leds_open(unsigned int strip, unsigned int pin, bool rgbw) {
-    (void) strip;
-    (void) pin;
-    (void) rgbw;
-    absent_say(ABSENT_LEDS);
-    return false;
-}
-
-void chip_leds_put(unsigned int strip, uint32_t bits) {
-    (void) strip;
-    (void) bits;
 }
 
 

@@ -159,6 +159,7 @@ REACH_THROW_S = 60.0                # reach's simulated throw of 30 gr pours in 
 # in one document, which `settings` keeps and compares field by field; a GET changes nothing (api_v1.md). The
 # settings page reads a resource as its section is opened: the soak reads them so
 SETTINGS_EXPORT = "api/v1/settings"
+SETTINGS_API_ROOT = "/api/v1/"     # a resource's path in a copy, as the export names it
 SETTINGS_PAGE_PATHS = ["api/v1/settings/charge", "api/v1/settings/motors/coarse", "api/v1/settings/motors/fine",
                        "api/v1/settings/scale", "api/v1/settings/gate", "api/v1/settings/leds",
                        "api/v1/settings/display", "api/v1/settings/wifi", "api/v1/powder_profiles",
@@ -1956,6 +1957,59 @@ class Session:
             self.log.write("rc", f"settings: the firmware differs, not judged: {before.get('firmware')} -> "
                                  f"{read.get('firmware')}")
         for difference in settings_differences(before["resources"], read["resources"]):
+            self.fail(f"settings: {difference}")
+
+    def settings_console(self, save_dir, compare_dir):
+        """
+        The stored settings read through the console (`setting`), for a unit with no network (ADR-007, gate 3), kept
+        as the web's copy is and compared with a copy of either kind. Each resource as the console gives it, a field
+        a line, its value as JSON writes it; a resource of many (`powder_profiles/{id}`) read from 0 up to the first
+        number it refuses. The web's copy has `saved` beside the fields, which the console does not give: not
+        compared. A setting live and not stored would read here as its live value, as it does on the web.
+
+        Args:
+            save_dir: where the copy goes (default: logs/rc/settings/<session>/).
+            compare_dir: an earlier copy, of the web or the console.
+        """
+        out_dir = Path(save_dir) if save_dir else LOG_DIR / "settings" / self.log.path.stem
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if self.send("setting") is None:
+            return
+        paths = [line.split(maxsplit=1)[1] for line in self.console.data_lines if line.startswith("@setting ")]
+        resources = {}
+        for path in paths:
+            ids = [None] if "{id}" not in path else range(64)
+            for number in ids:
+                name = path if number is None else path.replace("{id}", str(number))
+                reply = self.console.command(f"setting {name}")
+                if reply is None or reply.startswith("@err"):
+                    if number is None or number == 0:
+                        self.fail(f"settings: setting {name}: {reply}")
+                    break
+                fields = {}
+                for line in self.console.data_lines:
+                    if line.startswith("@setting ") and "=" in line:
+                        key, value = line[len("@setting "):].split("=", 1)
+                        fields[key] = json.loads(value)
+                resources[SETTINGS_API_ROOT + name] = fields
+        state = self.send("state") or ""
+        version = re.search(r" ver=(\S+)", state)
+        read = {"firmware": {"version": version.group(1) if version else None, "via": "console"},
+                "resources": resources}
+        (out_dir / "settings.json").write_text(json.dumps(read, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        self.log.write("rc", f"settings: {len(resources)} resources read through the console, kept in {out_dir}")
+
+        if compare_dir is None:
+            return
+        reference = Path(compare_dir) / "settings.json"
+        if not reference.exists():
+            self.fail(f"settings: {reference} does not exist")
+            return
+        before = json.loads(reference.read_text(encoding="utf-8"))
+        self.log.write("rc", f"settings: compared with {reference}, firmware {before.get('firmware')}")
+        old = {path: {key: value for key, value in fields.items() if key != "saved"}
+               for path, fields in before["resources"].items()}
+        for difference in settings_differences(old, resources):
             self.fail(f"settings: {difference}")
 
     def web_debug(self, host):
@@ -4642,7 +4696,9 @@ def main():
                               help="the settings `last` must name as reset, their bits (0x20 the LEDs)")
     trial_parser.add_argument("--corrupt", action="store_true", help="change one byte of the image first")
     settings_parser = sub.add_parser("settings", help="copy the stored settings over the web API, and compare")
-    settings_parser.add_argument("--host", required=True, help="the unit's address")
+    settings_parser.add_argument("--host", help="the unit's address")
+    settings_parser.add_argument("--console", action="store_true",
+                                 help="read them through the console instead, for a unit with no network (ADR-007)")
     settings_parser.add_argument("--save", help="keep the copy in this folder")
     settings_parser.add_argument("--compare", help="fail on a field that differs from the copy in this folder")
     settings_parser.add_argument("--restore", help="write the copy in this folder back and store it, then compare: "
@@ -4876,6 +4932,10 @@ def run_command(session, args):
         session.reset()
     elif args.command == "watch":
         time.sleep(args.seconds)
+    elif args.command == "settings" and args.console:
+        session.settings_console(args.save, args.compare)
+    elif args.command == "settings" and args.host is None:
+        session.fail("settings: --host, or --console for a unit with no network")
     elif args.command == "settings":
         if args.restore:
             session.settings_restore(args.host, args.restore)

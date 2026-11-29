@@ -168,3 +168,42 @@ In the controller's socket, the owner's full set-up: this image drives no pin, e
 - **The console answers.** `state`: `board=esp32s3_pico`, `id=894B406D` (from the flash's unique id), `weight=nan` (where the Pico W's float code gives `inf`), `drivers=absent,absent`. `stats`: 311,216 bytes of heap free, `eeprom_kb=0`. `net`: every count `uncounted`.
 - **`rc_run.py --board esp32s3_pico --mac D0:CF:13:51:18:A4`:** `flash` `VERDICT PASS` (51.9 s, most of it the whole flash's erase), `send "state" "stats tasks" "net"` `VERDICT PASS`, `reset` `VERDICT PASS` (`up=0` after it).
 - **The S3 takes more stack than the Pico for the same code** (Xtensa's register windows, at `-O0`). `stats tasks` with no part running: the motors' task 288 bytes left of 1,024, the servo gate's 208 of 1,024, the menu's 724 of 5,120 before it draws anything (the Pico's menu used 3,784 through `reach`). Nothing overflowed (the canary is on), but the stacks are the Pico's sizes, and gates 3 and 4 run the parts that use them. **For gate 3: each stack measured with its part running, and the S3's port given what that shows** (a measure, not a guess).
+
+## Gate 3: the unit at rest: storage, the screen, the controls, the LEDs
+
+The owner, 2026-11-29: "Continue to gate 3". Built the same day on `adr007_gate2`, in the V2.1 controller's socket.
+
+### What was built
+
+`src/platform/esp32s3`, four interfaces moved out of `absent_esp32s3.c` into their own files, on ESP-IDF's drivers:
+- **the pins** (`chip_gpio_esp32s3.c`): an output's level set before its output is turned on, its input kept on so a read gives its level; the edges by ESP-IDF's per-pin interrupt service, installed once (installed again it logs an error);
+- **the I2C** (`chip_i2c_esp32s3.c`): the I2C master driver, a device handle made for an address the first time it is spoken to; each call given its bytes times the header's limit for one, as the header says ESP-IDF's calls take it;
+- **the SPI** (`chip_spi_esp32s3.c`): SPI2 with no DMA, a write sent in pieces of the bus's own 64 bytes, each waited for, so the call returns with its last bit out and its bytes may lie in flash;
+- **the LED strips** (`chip_leds_esp32s3.c`): an RMT channel a strip, the bits timed as `ws2812.pio`'s. The interface puts one LED at a time, as the PIO's queue takes them; an RMT transmission is a whole frame, and a gap of a few microseconds between two latches the strip mid-frame. So a strip's LEDs are gathered and sent as one frame, its latch after it, once no LED has been put for 1 ms (a timer): the puts of one update come back to back.
+- **Each task's stack is the Pico's size times two** on the S3 (`rtos_port_esp32s3.c`), to measure each with its part running; each is set from what that shows at the ADR's end.
+
+**The board's LED moves to gate 5:** its one caller is the network's task (`chip_net_led`), which does not run until the radio does.
+
+`rc_run.py settings --console`: the stored settings copied through the console's `setting`, for a unit with no network, kept and compared as the web's copy is (`saved` not compared: the console does not give it).
+
+The image: 1,011,744 bytes, 24% of its slot.
+
+### On the board
+
+- **E3, its first part: the ESP32 reads what the Pico 2 W left.** Every record read at the start ("read"), none written. `settings --console --compare` against the Pico 2 W's last copy (`logs/rc/settings/20261129_014233_settings`, 2.0.0-1): `VERDICT PASS`, 205 fields of 25 resources the same. Against the Pico W's copy 67 differ, so the check tells boards apart: this is the Pico 2 W's controller, and `eeprom_kb=32` (its 256 kbit chip). The update's note at 12 KB was left as it was (E6 is gate 6's).
+- **F4, the screens: drawn as the Pico 2 W's, pixel for pixel, but for what later gates bring.** `menu_tour --compare tests/menu_baseline/pico2_w` fails on 16 pages; each was looked at:
+  - every title lacks the Wi-Fi mark (640 pixels a page): no network until gate 5. Twelve pages differ in nothing else;
+  - the main page and `start_faults`: "No coarse driver" and "Faults at the start", the motor drivers, gate 4;
+  - Charge and Calibration › Powder: the data the controller holds now. The Pico 2 W's Load 1 became 30 with the eighth powder after its baseline was saved (2026-11-28), as its own copy of this morning says. Its next tour differs there too: those two pictures are saved again with the Pico at the ADR's end, once that is seen to be all;
+  - Wi-Fi, Firmware and Scale are not judged (an address, the version, a reading).
+- **`reach`: every element of every page and choice reached by turning.** Its two failures are the charge's screens: the charge is refused ("a motor driver is not OK: No coarse driver"), gate 4. Run with `--no-cup-check`: no step pulses and no serial port on this image, so no motor can turn and no scale reads.
+- **ADR-017's storage faults, as on the Pico:**
+  - `RC_TEST_EEPROM_ABSENT`: every record "the EEPROM does not answer: its defaults run, the chip left as it is"; the main menu opening on "Faults at the start", its notes "Settings memory: It does not answer..."; a save refused ("the EEPROM did not take it"). The charge's and the calibration's `no_storage` refusal is not seen yet: the missing drivers refuse them first (gate 4);
+  - `RC_TEST_RECORD_DAMAGED`: "0x1400 damaged: no record at any size, the same on two reads: its defaults run, the chip left as it is"; the notice "Settings not read: Charge: damaged"; the charge's settings `saved=false`;
+  - `RC_TEST_SAVE_CUT`: the first powder renamed and stored, the save cut after three pages by a restart; the next start finished it from the spare slot and the new name was read. **The test's hook cut that start's own save too**, and the start after read the record whole: the hook tells the start's save from a person's by the scheduler not yet running, which holds on the RP chips and not on ESP-IDF, where the start runs in a task. The product did as it should; the hook is fixed at the ADR's end (a test build's code in a shared file). The name put back and stored from the ESP32, and the settings compared again with the Pico 2 W's copy: `VERDICT PASS`, 205 of 205. A save on the ESP32 so went through the spare slot whole.
+- **The stacks, every page drawn** (`stats tasks` after a tour): the menu's task used 4,488 bytes of its 10,240 (the Pico's 5,120 would leave 632; the Pico's menu used 3,784 through `reach`); the motors' task 800 of 2,048 with no motor; the jobs' 750 of 8,192. ESP-IDF's own `ipc0` has 372 bytes left of its own size. LVGL's heap at most 12,256 bytes of its 14 KB; a frame drawn in 11 ms and sent in 3.1 ms.
+
+### For later
+
+- Gate 4: the charge's `no_storage` refusal, `reach`'s charge screens, the main page and `start_faults` in the tour. Gate 5: the title's Wi-Fi mark, so `menu_tour --compare` passes whole; the board's LED.
+- At the ADR's end: E3's second part (a setting changed on the ESP32 read back by the Pico 2 W); `RC_TEST_SAVE_CUT`'s hook; `RC_TEST_I2C_HELD_LOW` on the ESP32 (the data line held low under the I2C's own drive, B4); each stack sized from what the gates measured.

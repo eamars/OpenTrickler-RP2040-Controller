@@ -4,13 +4,21 @@
  */
 #include "rtos_port.h"
 
+/*
+ * Each task's stack is the Pico's size times this. The same code takes more stack on the S3 than on the RP chips
+ * (Xtensa's register windows, our code at -O0): with the Pico's sizes the motors' task had 288 bytes of 1,024 left
+ * with nothing running (ADR-007, gate 2). Room to measure each task with its part running (`stats tasks`); each size
+ * is set from what that shows at the ADR's end
+ */
+#define RTOS_STACK_TIMES 2
+
 
 static portMUX_TYPE rtos_lock = portMUX_INITIALIZER_UNLOCKED;
 
 
 bool rtos_task_start(TaskFunction_t run, const char *name, uint32_t stack_bytes, void *arg, UBaseType_t priority,
                      TaskHandle_t *handle) {
-    return xTaskCreate(run, name, stack_bytes, arg, priority, handle) == pdPASS;
+    return xTaskCreate(run, name, stack_bytes * RTOS_STACK_TIMES, arg, priority, handle) == pdPASS;
 }
 
 

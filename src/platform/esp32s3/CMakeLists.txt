@@ -1,6 +1,7 @@
-ot_module(SRCS chip_esp32s3.c rtos_port_esp32s3.c absent_esp32s3.c
-          PRIV_REQUIRES board esp_driver_usb_serial_jtag esp_hw_support esp_psram esp_system esp_timer freertos heap
-                        platform spi_flash)
+ot_module(SRCS chip_esp32s3.c rtos_port_esp32s3.c chip_gpio_esp32s3.c chip_i2c_esp32s3.c chip_spi_esp32s3.c
+               chip_leds_esp32s3.c absent_esp32s3.c
+          PRIV_REQUIRES board esp_driver_gpio esp_driver_i2c esp_driver_rmt esp_driver_spi esp_driver_usb_serial_jtag
+                        esp_hw_support esp_psram esp_system esp_timer freertos heap log platform spi_flash)
 ot_fills(platform)      # the chip's side: the ESP32-S3's, on ESP-IDF (ADR-007)
 
 # The start-up's own start of the scheduler, which ESP-IDF has started already (rtos_port_esp32s3.c)
