@@ -467,6 +467,22 @@ The owner, of the soak's hang: "Do this task here". Investigated, nothing built.
 - **What it costs:** the charge's 1 ms tick now runs where ESP-IDF's tasks may hold it: `charge_tick_us` at most 16,376 us in the soak, where it was 282 us with every task on core 1. The controller works on the time it is given, and every throw ended on its target; the motors' own feed is untouched.
 - **The charge's part** is drafted as ADR-018 (main, `b6b86231`): a reading's work bounded under the scale's interval, and a throw that cannot reach told at its start.
 
+### Left at gate 7, 2026-11-30 (the owner away until the next day)
+
+Everything gate 7 can do without hands is done and committed on `adr007_gate2` (head `e4795244`, nothing pushed but the plan changes on main). The closing condition of the gate, and so of the ADR, is this list, in this order:
+
+1. **The bench session, the owner's hands** (about an hour with the throws). With the ESP32 in the Pico 2 W's controller:
+   - the module's LED seen blinking green with the Wi-Fi (made green at gate 5, not looked at since);
+   - **U4, the person's way:** BOOT held, RESET pressed, BOOT let go; Espressif's web flasher (`https://espressif.github.io/esptool-js/`) in Chrome; Erase Flash; `full_install.bin` (from `build_esp32s3\`, built again from the head first) at `0x0`; RESET. Then the unit read: slot A, the head's version, the settings unchanged. The manual's ESP32 section is written from what the owner did;
+   - the servo gate's first real move, as far as the owner says (it is not calibrated);
+   - **F5, the owner's real throw** on the ESP32: powder in the hopper, the owner's usual profile and target, the throws' times and weights read from `GET /api/v1/charge/throws`.
+2. **The module swap, the owner's hands:** the ESP32 out and the Pico 2 W in the same socket, the debug probe moved to it. Before the swap a stored setting changed on the ESP32 (E3's second part). Then, by the agent: the Pico 2 W's settings copied and compared with the ESP32's copy (E3), the changed setting read back and put back; the head's Pico 2 W image flashed by the probe; `menu_tour --compare tests/menu_baseline/pico2_w`, `charge_cycle`; the ESP32's image refused by it (U2: `not_an_image` by its code); `stats` after a charge for the charge's cost against the ESP32's (F5: the ESP32's `charge_tick_us` 282/45 with every task on core 1, `charge_reading_us` 8,489/2,714); the step rates at the lowest and highest speed against the ESP32's (F5, by `motor`). By the owner: the same real throw as on the ESP32 (F5), and the 12864's two knob LEDs at #0f0f0f looked at (gate 3).
+3. **The swap back,** the ESP32 in: its settings read and compared again (E3, back).
+4. **The Pico W's `charge_cycle`,** at the owner's word on its hopper: its controller has no scale, so the tools cannot check its cup.
+5. **The close, by the agent:** the manual's ESP32 section (`manuals/firmware_update_via_usb.md`, from step 1's U4); the ADR marked Built in its README, this file and the index; the PR opened with CI's first run of the new release job (not yet run on GitHub), its checks seen; the release's ESP32 files shipped at the owner's word after it (given: "Ship, after gate 7").
+
+Also open, not in the list: T2 (the console's two lost replies, looked at, not fixed); the console's replies held while a charge has fallen behind (ADR-018 bounds the work that holds them). **ADR-018** (Draft, on main) waits for the owner's approval and starts after ADR-007 closes.
+
 ### What V3's pins must give the firmware
 
 Handed to V3's board (an ESP32-S3R8 on the controller; its pin map can still change, the owner), from what gates 1 to 6 met on the ESP32-S3-Pico. Each is what the firmware stands on; a board that gives it needs no change of code, only its own `src/boards/<board>/` (its pin map, its `sdkconfig.defaults`, its bootloader's hooks).

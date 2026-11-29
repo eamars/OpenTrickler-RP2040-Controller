@@ -273,6 +273,8 @@ Each gate approved and built on its own, proven on the board before the next, an
 - The owner's real throw against the Pico 2 W (F5); the module swap both ways, end to end, a settings' copy compared each way (E3); the budgets in CI (M5); AGENTS.md's ESP32 part; a manual if the ESP32 is to ship; the release's decision (U3). Closed in its branch before its PR.
 - **What V3's pins must give the firmware**, handed to V3's board (the owner: its pin map can still change), from what gates 1 to 6 found: the console on GPIO19 and 20; every motor pin quiet from power-on, with no strapping pin and no pin that pulses at the start; a counter's input on each STEP pin; the peripherals each part took; whatever else the gates met.
 
+**Under way since 2026-11-29** ([progress](progress.md), gate 7): everything without hands done (P4 byte for byte, the Pico W's and the ESP32's last runs, F8 as the owner accepted it, the test hooks, M5, AGENTS.md's ESP32 part, the README, V3's needs; on the ESP32 only the motors' task kept on core 1). Left, in order: the bench session with the owner (U4, F5's throws, the module swap for E3 and the Pico 2 W's runs, the LEDs, the servo), the manual, the close.
+
 ## How the unit shows it works
 
 On the ESP32-S3-Pico in the controller's socket (the gates above say where each is shown):
