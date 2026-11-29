@@ -260,6 +260,12 @@ Each gate approved and built on its own, proven on the board before the next, an
 - `update_slots.h` on ESP-IDF's OTA calls, the image's board and version, the trial's watchdog and note, E6; the release's ESP32 files and manifest key; the full install.
 - Proof: `slot_trial` confirmed, back and refused; `update` confirmed, back, refused, cut, `power-upload` and `power-trial` from the local OTA server; each chip refusing the other's image (U2); a Pico on 2.0.0 offered its own from a manifest with the ESP32's key (U3); a full install from the ROM's loader, the person's way (U4).
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`, **but for U4's person's way, open until the owner has written the full install at the bench** (BOOT and RESET, a person's tool). Every outcome of an update on the ESP32: confirmed, back (not confirmed, did not start), refused (`not_newer`, `not_an_image`, `wrong_board`, `hash_mismatch`), cut, `power-upload` and `power-trial`; the unit's own download over HTTP and HTTPS from the local OTA server, the shipping build refusing the test chain; `api_check` 47 of 47; the full install made by each build and written through the ROM's loader. What differs from the plan:
+- **`slot_trial` not run:** it is the probe's, and the ESP32 has none; `update` gives each of its outcomes;
+- **the power cut is the EN pin,** pulled by the module's CH343: the nearest the PC comes, read by the S3 as a power-on;
+- **E6 settled with the Pico's record as it is:** a note passes between the chips only on the same release, or by a module swapped during a trial's minute with the power off, as between two Picos today;
+- **U2's Pico side and U3 at the close** (gate 7): both need a Pico's build and run.
+
 ### Gate 7: the close
 
 - The owner's real throw against the Pico 2 W (F5); the module swap both ways, end to end, a settings' copy compared each way (E3); the budgets in CI (M5); AGENTS.md's ESP32 part; a manual if the ESP32 is to ship; the release's decision (U3). Closed in its branch before its PR.

@@ -116,6 +116,8 @@ BOARDS = {
 }
 SECTOR_BYTES = 4096
 PICOBIN_BLOCK_START = 0xFFFFDED3     # boot/picobin.h: a metadata block's first word
+ESP_DESC_AT = 24 + 8 + 256          # an ESP32 image's description of ours: after its header, its first segment's and
+                                    # ESP-IDF's app description (update_slots_esp32s3.c)
 GPIO_STATUS_OUTTOPAD = 0x200
 STEP_SAMPLES = 200
 # A STEP pin is high half the time while its motor turns (ADR-012), and stays low, or high, when it does not
@@ -971,6 +973,11 @@ def block_version_of(data):
     Returns:
         "first.second", or None when the image has no version in a block.
     """
+    # An ESP32 board's image (ADR-007, gate 6): ESP-IDF's header, its app description, then ours with the block version
+    # (src/platform/esp32s3/update_slots_esp32s3.c)
+    if len(data) >= ESP_DESC_AT + 8 and data[0] == 0xE9 and data[ESP_DESC_AT:ESP_DESC_AT + 4] == b"OTD1":
+        version = struct.unpack_from("<I", data, ESP_DESC_AT + 4)[0]
+        return f"{version >> 16}.{version & 0xFFFF}"
     first = next((at for at in range(0, min(len(data), 0x1000) - 3, 4)
                   if struct.unpack_from("<I", data, at)[0] == PICOBIN_BLOCK_START), None)
     if first is None:
@@ -1561,6 +1568,18 @@ class Session:
         registers a watchdog restart keeps and a power cut clears set to zero, then the whole chip restarted by its
         watchdog. Not emulated: a flash erase or program cut half-way, since the flash chip keeps its power.
         """
+        # An ESP32 board (ADR-007, gate 6): the chip's EN pulled low by its module's USB-UART bridge, which the S3
+        # reads as a power-on, as a power cut is read. Without a bridge, the reset of its own USB port's RTS: the USB
+        # Serial/JTAG's reset of the digital core, read as no power-on, so a trial it ends reads not_confirmed where
+        # a power cut reads power_cut; the way back is the bootloader's rollback either way
+        if self.board.get("kind") == "esp":
+            bridge = self.serial.enable_reset()
+            if bridge is None:
+                self.serial.hard_reset()
+            self.last_up = None
+            self.log.write("rc", f"power cut: the chip's EN pulled by its module's bridge ({bridge})" if bridge else
+                           "power cut: no bridge on the module's hub, the reset of its own USB's RTS (not a power-on)")
+            return
         if self.needs_probe("a power cut"):
             return
         for core in self.board["cores"]:
@@ -4078,14 +4097,19 @@ class Session:
         """
         self.elf = Path(elf)
         deadline = time.monotonic() + wait_s
+        # An ESP32 board has no probe: its console is the chip's own USB, opened again by its link across a restart
+        probe = self.openocd is not None
         while time.monotonic() < deadline:
-            self.openocd.rtt_start(self.elf)
+            if probe:
+                self.openocd.rtt_start(self.elf)
             reply = self.console.command("update", timeout=1.0, recover=False)
             if reply is not None and reply.startswith("@ok update"):
                 self.last_up = None     # a restart was looked for: up= starts again
-                self.link_seen = len(self.openocd.output)
+                if probe:
+                    self.link_seen = len(self.openocd.output)
                 return dict(field.split("=", 1) for field in reply.split()[2:] if "=" in field)
-        self.link_seen = len(self.openocd.output)
+        if probe:
+            self.link_seen = len(self.openocd.output)
         return None
 
     def slot_trial(self, image_elf, expect, corrupt, reason=None, reset=None):
@@ -4396,9 +4420,18 @@ class Session:
             with socket.create_connection((host, 80), timeout=UPDATE_UPLOAD_TIMEOUT_S) as sock:
                 sock.sendall(head + image[:len(image) // 2])
                 time.sleep(2.0)
-            time.sleep(2.0)
-            _, waiting = unit.request("GET", "update")
-            self.log.write("rc", f"update: half the image sent, the connection closed: {waiting}")
+            # What the PC had sent goes on arriving after the close, as fast as the unit writes it (the ESP32 took some
+            # 10 s for half its image): the job's time counts from the last of it, so wait until nothing more comes
+            closed, last_received = time.monotonic(), None
+            while True:
+                time.sleep(2.0)
+                _, waiting = unit.request("GET", "update")
+                if waiting["state"] != "receiving" or waiting["received"] == last_received or \
+                        time.monotonic() > closed + UPDATE_UPLOAD_TIMEOUT_S:
+                    break
+                last_received = waiting["received"]
+            self.log.write("rc", f"update: half the image sent, the connection closed "
+                                 f"{time.monotonic() - closed:.0f} s ago: {waiting}")
             if waiting["state"] != "receiving":
                 self.fail(f"update: after a cut-off upload the job should still be receiving: {waiting}")
             time.sleep(UPDATE_RECEIVING_IDLE_S + 3.0)
@@ -4476,6 +4509,9 @@ class Session:
             return
         installed = time.monotonic()
         self.last_up = None     # a restart asked for: up= starts again
+        # An image sent to fail its trial may say so as it fails (one built to hang starves the ESP32's idle task, and
+        # ESP-IDF's task watchdog prints it): its lines are the case under test, not a failure of the run
+        self.console.expect_fault = expect == "back"
 
         # The unit restarts into the trial and comes back on the network
         index = None
@@ -4512,6 +4548,8 @@ class Session:
             self.log.write("rc", f"update: {time.monotonic() - cut:.1f} s after the power cut: {back}")
             if back is None or back["running"] != before["running"]:
                 self.fail(f"update: after the power cut the unit should be back on the image it ran: {back}")
+            elif (back["last"] or {}).get("reason") != "power_cut":
+                self.fail(f"update: the trial's end should read as the power cut: {back['last']}")
             elif back_unit.read("settings") != export_before:
                 self.fail("update: the settings differ after the power cut")
             return

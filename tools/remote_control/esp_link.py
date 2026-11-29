@@ -62,6 +62,58 @@ def esptool_command():
     raise RuntimeError("no esptool: run configure_env first (IDF_PYTHON_ENV_PATH), or put esptool on PATH")
 
 
+# The Waveshare ESP32-S3-Pico's CH343, on the S3's UART0 with the usual two-transistor reset on EN and GPIO0, beside
+# the S3's own USB on the module's hub (ADR-007, gate 1)
+ESP_UART_BRIDGE = (0x1A86, 0x55D3)
+
+
+def _windows_location(instance_id):
+    # The device's place on the USB, as Windows gives it: pyserial gives none for the S3's own port
+    found = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            f"(Get-PnpDeviceProperty -InstanceId '{instance_id}' "
+                            f"-KeyName DEVPKEY_Device_LocationPaths).Data[0]"],
+                           capture_output=True, text=True, timeout=30)
+    return found.stdout.strip() or None
+
+
+def find_reset_bridge(mac):
+    """
+    The port of the USB-UART bridge on the same hub as this ESP32's own USB port: its module's, whose RTS pulls the
+    chip's EN low.
+
+    Args:
+        mac: the chip's MAC.
+
+    Returns:
+        The bridge's device name ("COM10"), or None when the module has none, or it is not told apart.
+    """
+    ports = list_ports.comports()
+    wanted = mac.strip().upper()
+    native = next((port for port in ports if (port.vid, port.pid) == ESP_USB_JTAG and
+                   (port.serial_number or "").upper() == wanted), None)
+    bridges = [port for port in ports if (port.vid, port.pid) == ESP_UART_BRIDGE]
+    if native is None or not bridges:
+        return None
+    if native.location:
+        # Linux and macOS: "1-2.3.2:1.0", the hub "1-2.3"
+        hub = native.location.split(":")[0].rsplit(".", 1)[0]
+        return next((bridge.device for bridge in bridges if bridge.location and
+                     bridge.location.split(":")[0].rsplit(".", 1)[0] == hub), None)
+    if os.name != "nt":
+        return None
+    # Windows: "...#USB(3)#USB(2)", the hub "...#USB(3)"
+    place = _windows_location(f"USB\\VID_{ESP_USB_JTAG[0]:04X}&PID_{ESP_USB_JTAG[1]:04X}\\{wanted}")
+    if place is None:
+        return None
+    hub = place.rsplit("#", 1)[0]
+    for bridge in bridges:
+        at = _windows_location(f"USB\\VID_{ESP_UART_BRIDGE[0]:04X}&PID_{ESP_UART_BRIDGE[1]:04X}\\"
+                               f"{bridge.serial_number}")
+        if at is not None and at.rsplit("#", 1)[0] == hub:
+            return bridge.device
+    return None
+
+
 class SerialLink:
     """The console's bytes over the chip's USB, the port opened again whenever it comes back."""
 
@@ -175,6 +227,32 @@ class SerialLink:
             time.sleep(0.2)
             self._set_rts(False)
         self.log.write("rc", "the chip reset through its USB (RTS)")
+
+    def enable_reset(self):
+        """
+        The chip reset by its EN pin, as a power cut resets it: the module's bridge's RTS held for 0.2 s, its DTR off,
+        so GPIO0 stays high and the chip starts its firmware. The S3 reads the start as a power-on. The bridge is found
+        once, on the module's hub (find_reset_bridge).
+
+        Returns:
+            The bridge's device name, or None when the module has none: nothing is done.
+        """
+        if not hasattr(self, "bridge"):
+            self.bridge = find_reset_bridge(self.mac)
+        if self.bridge is None:
+            return None
+        with serial.Serial() as bridge:
+            bridge.port = self.bridge
+            bridge.dtr = False
+            bridge.rts = False
+            bridge.open()
+            bridge.rts = True
+            bridge.dtr = False
+            time.sleep(0.2)
+            bridge.rts = False
+            bridge.dtr = False
+        self.log.write("rc", f"the chip reset by its EN pin, through its module's bridge on {self.bridge} (RTS)")
+        return self.bridge
 
     def _set_rts(self, state):
         # Windows' usbser.sys sends the lines' state only when DTR is written too, as esptool's own reset does it

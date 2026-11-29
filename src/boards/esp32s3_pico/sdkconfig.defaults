@@ -22,6 +22,14 @@ CONFIG_SPIRAM_TYPE_AUTO=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 
+# The update's trial (ADR-007, gate 6; src/platform/esp32s3/update_slots_esp32s3.c): an image set to boot is tried and
+# kept only once it confirms itself, the bootloader booting the other again after a restart before that. The
+# bootloader's RTC watchdog runs on into the app, so a trial that hangs before its first line is ended too; a start
+# that is no trial stops it as the slots are read
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_BOOTLOADER_WDT_ENABLE=y
+CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE=y
+
 # The console on the S3's own USB, its Serial/JTAG port (T2)
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
@@ -49,6 +57,9 @@ CONFIG_LWIP_SO_LINGER=y
 # lwIP's task on core 0, with the radio's and ESP-IDF's timer: every task of ours runs on core 1
 # (src/platform/esp32s3/rtos_port_esp32s3.c)
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# lwIP's task's stack: ESP-IDF's 3,072 bytes overflowed with lwIP's mDNS responder in it (ADR-007, gate 6), the
+# Pico's 2,560 being ARM's; twice ESP-IDF's, until the close sizes it from what `stats tasks` shows
+CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=6144
 # A client's data on each interface, for lwIP's mDNS responder (src/platform/esp32s3/CMakeLists.txt)
 CONFIG_LWIP_NUM_NETIF_CLIENT_DATA=1
 # IPv4 alone, as the Pico's lwIP has it. With IPv6 on and no IPv6 address on the station, lwIP's mDNS responder

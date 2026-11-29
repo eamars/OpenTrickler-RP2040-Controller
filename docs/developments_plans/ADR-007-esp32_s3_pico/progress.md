@@ -329,3 +329,63 @@ The ESP32 on the owner's Wi-Fi, CMCC, by the stored settings the Pico 2 W left: 
 - The module's LED seen green by the owner: made green after the owner saw red; not looked at since.
 - The console's lost replies (T2): two in some 10,000 commands, one of output and one perhaps of input; the next place to look is ESP-IDF's console driver, its 50 ms drop and its reading of a line.
 - At the close: the Pico's two images compared with main's take the services' names' fix (`wireless.c`, a bug's fix the owner chose); the hotspot's scan 5.7 s against the Pico's.
+
+## Gate 6: updates and recovery
+
+The owner, 2026-11-29: "Start gate 6". Built the same day on `adr007_gate2`, **but for U4's person's way** (below, "For later"), which the owner does at the bench.
+
+### The owner's words, on the way
+
+- Asked at the gate's end to be at the bench for two checks by hand, a reset during a trial read as a power-on and U4 the person's way: "Later". The first was then found to need no hands (the module's CH343, below); U4's person's way waits for the owner.
+
+### What was built
+
+`src/platform/esp32s3/update_slots_esp32s3.c`, the image slots' interface (`update_slots.h`) on ESP-IDF:
+- **two slots, ESP-IDF's `ota_0` and `ota_1`** (gate 2's partition table), the free one ESP-IDF's next update partition. An image runs from either, the MMU mapping it where it was linked, so one update image serves both (`linked_per_slot` false);
+- **what an image says of itself:** a description of ours (a magic, "OTD1", the block version, the board's name) in `.rodata_custom_desc`, which ESP-IDF places right after its own app description, at byte 288 of the image: in the first 4 KB, so a wrong image is refused as it begins, as the Pico's metadata block is read. The block version is the Pico's (`gen_version.py --block-version`, given by `cmake/ot_idf_project.cmake`; a test build's `RC_TEST_BLOCK_VERSION`);
+- **the trial by ESP-IDF's rollback** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`): the free slot set to boot, the restart, the image on trial until it confirms itself; a restart before that and the bootloader boots the other;
+- **the image whole:** its header and segments read in the free slot (`esp_image_get_metadata`), its checksum and hash checked as the bootloader checks them (`esp_image_verify`), each where the Pico's are, so the refusals are the Pico's in the Pico's order (`wrong_board` before `hash_mismatch`). The first build checked the hash in the slot's read, and a damaged image was refused as `not_an_image`;
+- **the trial's watchdog is the bootloader's RTC watchdog,** left running into the app (`CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE`): on a trial it runs from the boot's first moment, so a trial that hangs before our first line is ended, as the RP chips' boot watchdog ends one; set to 8 s by the update, as the RP2040's; stopped as the slots are read on a start that is no trial;
+- **the note in RTC memory,** kept by a restart, with a check word, and read as none after a power-on or a brown-out. Its words are a root of the link (`-u update_slots_note`), so they lie at the start of RTC memory in every image: the test image that hangs at its start, whose code never reaches the note, put ESP-IDF's own RTC data there, and its start wrote over the note (the hang's end read as a power cut);
+- **the bootloader's second hook** (`boot_hooks.c`, the board's bootloader component, gate 4's `ot_motor_pins` renamed): its watchdog set to restart the system. ESP-IDF's bootloader sets it to reset the RTC domain too, which clears RTC memory, so a trial ended by it read as a power cut;
+- `absent_esp32s3.c` is gone: the slots were its last stand-ins.
+
+**The full install** (the root `CMakeLists.txt`'s ESP-IDF branch): each build makes `full_install.bin`, ESP-IDF's `flash_args` merged by esptool into one file written at 0 with the flash erased: the bootloader, the partition table, the slots' data and the image in slot A (1,596,768 bytes).
+
+**lwIP's mDNS at `-Os`, lwIP's task's stack 6,144 bytes:** at our `-O0`, in lwIP's task, the responder ran past ESP-IDF's 3,072 (met in this gate's restarts). 2,692 bytes never touched at rest.
+
+**rc_run.py and esp_link.py:**
+- **the power cut on the ESP32 is its EN pin,** pulled low by the module's CH343 (its RTS, through the module's two-transistor reset), the bridge found on the same hub as the S3's own USB port from the MAC alone (`find_reset_bridge`): the S3 reads it as a power-on, as it reads a power cut. The S3's own USB's RTS, used first, resets the digital core only: RTC memory kept and no power-on read, so a trial it cut short read `not_confirmed`. `power-trial` now judges the reason too (`power_cut`), on both chips;
+- `update --expect cut` waits for the bytes the PC had sent to stop arriving before it times the job: the ESP32 took them at 62 KB/s, some 10 s for half its image, and the job's 30 s count from the last;
+- the block version read from an ESP32 image (its description at byte 288); `update`'s openocd steps kept off an ESP32 board; a test that expects the trial to fail does not judge ESP-IDF's task watchdog's report of the hang.
+
+### On the board
+
+The ESP32 in the controller's socket, on the owner's Wi-Fi, from slot A's normal image (block 2.0.0-16). The test images, by `RC_TEST_BLOCK_VERSION`: 2.0.0-200 (confirms itself), -201 (`RC_TEST_NO_CONFIRM`), -202 (`RC_TEST_HANG_AT_START`), with their releases in `logs/adr007/gate6_releases/`, each sent through the API (`update --manifest`) unless said:
+- **confirmed** (-200): 1,465,568 bytes in 23.1 s (62 KB/s; the Pico W's 56), the trial on slot B confirmed 4 s after its start, back on the network 7.3 s after the install; a restart after it stays on B, not on trial. Run again after the free slot's read changed: the same;
+- **back, not confirmed** (-201): the trial's minute out, back on A, `not_confirmed`;
+- **back, did not start** (-202): the hang ended by the bootloader's watchdog 9 s in, back on A, `did_not_start` (`power_cut` before the note's two fixes above);
+- **refused:** the same version (`not_newer`); a Pico 2 W's image (`not_an_image`: no ESP image's header); the -200 image with its board's name changed, its checksum and hash made again (`wrong_board`); the -200 image with a byte of its largest segment flipped (`hash_mismatch`);
+- **cut:** half the image and the connection closed: the job still receiving, then ended by its time, nothing installed;
+- **`power-upload` and `power-trial`, by the EN pin:** the unit back on its image, idle, its settings the same; the trial cut short read as `power_cut`;
+- **the unit's own download from the local OTA server** (`tools/ota_server.py --no-announce`, serving only the ESP32's -200, in `logs/adr007/gate6_ota/`: no other unit offered anything). The beta channel's list, then the manifest, then the image:
+  - over HTTP: 22.3 s, confirmed on B;
+  - over HTTPS, by a build that trusts the test roots (`-DHTTPS_TEST_CA=ON`): 24.3 s; the handshakes 1,627 ms (ECDSA) and 462 ms (RSA), where the Pico W's took 6.8 and 2.3 s; mbedTLS's peak 37,372 bytes, the heap's low mark 55,212, the job task's stack 3,304 bytes left; confirmed on B;
+  - the shipping build refused the test chain (`-0x2700`, verify 0x8: not trusted), as the Pico W's does;
+- **`api_check`: `VERDICT PASS`,** 47 of the schema's 47 actions, the poll finding the release: gate 5's one failure gone;
+- **U4's file:** `full_install.bin` written at 0 by esptool through the ROM's loader on UART0 (the CH343's DTR and RTS), the flash erased first: the unit started on slot A, block 2.0.0-16, not on trial, the controller's EEPROM untouched (its last update's note read);
+- **the settings unchanged** through the gate: 25 resources read through the console, against gate 5's last copy (`VERDICT PASS`);
+- **`slot_trial` not run:** it is the probe's, writing the free slot by openocd, and the ESP32 has no probe. Its three outcomes are `update`'s above.
+
+### E6, settled with the Pico's record as it is
+
+The EEPROM's note tells how the last update ended only to an image running the version it was written under (`on_version`, `update.c`), and any other lets it go. So:
+- a last result passes between the chips only when both run the same release, and it then names the version the chip does run;
+- a trial's note (the slot tried) is the other chip's only when the power went during a trial's minute and the module was swapped before it came back: the next start reads it as its own trial once, then lets it go.
+
+Both are as between two Picos of one kind swapped today (E7). To tell the chips apart for good, the note would need a field naming its chip, appended to the Pico's record too, and the Pico's images would then differ from main's (P4). Not done.
+
+### For later
+
+- **U4, the person's way, the owner at the bench** (this gate's closing condition): BOOT held, RESET pressed, `full_install.bin` written at 0 by a person's tool (Espressif's web flasher in Chrome, on the S3's own USB), the flash erased; the unit starts on slot A. The manual's steps follow what the owner did (gate 7).
+- Gate 7: U2's Pico side (a Pico given the ESP32's image finds no image definition, so `not_an_image` by its code: run on a Pico); U3 (`build_release.py` making the ESP32's update image and full install under `esp32s3_pico`, and a Pico on 2.0.0 offered its own from such a manifest); `tcpip`'s stack sized with the others.

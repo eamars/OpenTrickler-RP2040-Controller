@@ -67,6 +67,26 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 message(STATUS "Version: ${PROJECT_VER}")
+# The block version an update compares, as the Pico's metadata block carries it (src/boards/common/flash_layout.cmake):
+# the image's own description of ours carries it (src/platform/esp32s3/update_slots_esp32s3.c). A test build may give
+# its own (RC_TEST_BLOCK_VERSION, first;second)
+execute_process(
+    COMMAND "${Python_EXECUTABLE}" "${SCRIPTS_DIRECTORY}/gen_version.py" --block-version
+    OUTPUT_VARIABLE OT_BLOCK_VERSION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY
+)
+if (RC_TEST_BLOCK_VERSION)
+    set(OT_BLOCK_VERSION "${RC_TEST_BLOCK_VERSION}")
+endif()
+if (OT_BLOCK_VERSION)
+    list(GET OT_BLOCK_VERSION 0 OT_BLOCK_VERSION_FIRST)
+    list(GET OT_BLOCK_VERSION 1 OT_BLOCK_VERSION_SECOND)
+    math(EXPR OT_BLOCK_VERSION_WORD "(${OT_BLOCK_VERSION_FIRST} << 16) | ${OT_BLOCK_VERSION_SECOND}" OUTPUT_FORMAT HEXADECIMAL)
+    message(STATUS "Block version: ${OT_BLOCK_VERSION_FIRST}.${OT_BLOCK_VERSION_SECOND} (${OT_BLOCK_VERSION_WORD})")
+else()
+    message(WARNING "git gives no version: the image's block version is 0, and every update is refused")
+endif()
 
 include("$ENV{IDF_PATH}/tools/cmake/project.cmake")
 
@@ -77,6 +97,9 @@ foreach(dir IN LISTS OT_BOARD_BOOTLOADER_COMPONENT_DIRS)
     idf_build_set_property(BOOTLOADER_EXTRA_COMPONENT_DIRS "${dir}" APPEND)
 endforeach()
 idf_build_set_property(COMPILE_DEFINITIONS "OT_BOARD_NAME=\"${OT_BOARD}\"" APPEND)
+if (OT_BLOCK_VERSION_WORD)
+    idf_build_set_property(COMPILE_DEFINITIONS "OT_BLOCK_VERSION=${OT_BLOCK_VERSION_WORD}u" APPEND)
+endif()
 foreach(definition IN LISTS OT_FEATURE_DEFINITIONS OT_TEST_DEFINITIONS)
     idf_build_set_property(COMPILE_DEFINITIONS "${definition}" APPEND)
 endforeach()

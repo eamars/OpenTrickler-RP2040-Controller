@@ -7,6 +7,15 @@ if (ESP_PLATFORM)
     project(app)
     # One chip's side of the platform and one view in a build, none missing (ADR-006, gate 9: "one of")
     ot_check_places(platform view)
+    # The full install (ADR-007, gate 6, U4): one file, written at 0 from the ROM's loader with the flash erased: the
+    # bootloader, the partition table, the slots' data and the image in slot A, where ESP-IDF's flash_args puts them
+    idf_component_get_property(esptool_py_cmd esptool_py ESPTOOLPY_CMD)
+    add_custom_target(full_install ALL
+        COMMAND ${esptool_py_cmd} merge-bin -o full_install.bin @flash_args
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        DEPENDS gen_project_binary bootloader
+        COMMENT "The full install: full_install.bin"
+        VERBATIM)
     return()
 endif()
 
