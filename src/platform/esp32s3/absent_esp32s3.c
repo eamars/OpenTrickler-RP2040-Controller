@@ -2,8 +2,8 @@
  * The platform's interfaces this chip does not give yet (ADR-007, gate 2): each answers as a part that is not there,
  * as the firmware already handles one (no EEPROM, no radio, no driver, no step pulses), so its own fail-early paths
  * run. Each says so once, with the gate that brings it. A part moves out of this file into its own as its gate builds
- * it: the pins, the I2C, the SPI and the LED strips went in gate 3; the serial ports, the step pulses, the servos and
- * the fault's stop come in gate 4; the network, the board's LED with it, in gate 5; the image slots in gate 6.
+ * it: the pins, the I2C, the SPI and the LED strips went in gate 3; the serial ports, the step pulses, the fault's
+ * stop and the servos in gate 4; the network, the board's LED with it, in gate 5; the image slots in gate 6.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,10 +11,6 @@
 #include <string.h>
 
 #include "chip_net.h"
-#include "chip_serial.h"
-#include "chip_servo.h"
-#include "fault_handler.h"
-#include "step_pulses.h"
 #include "update_slots.h"
 
 #include "freertos/FreeRTOS.h"
@@ -22,11 +18,7 @@
 
 
 typedef enum {
-    ABSENT_SERIAL = 0,
-    ABSENT_STEP_PULSES,
-    ABSENT_SERVO,
-    ABSENT_FAULT_STOP,
-    ABSENT_NET,
+    ABSENT_NET = 0,
     ABSENT_SLOTS,
     ABSENT_COUNT,
 } absent_part_t;
@@ -35,10 +27,6 @@ static const struct {
     const char *name;
     int gate;
 } absent_parts[ABSENT_COUNT] = {
-    [ABSENT_SERIAL] = {"the serial ports", 4},
-    [ABSENT_STEP_PULSES] = {"the step pulses", 4},
-    [ABSENT_SERVO] = {"the servos", 4},
-    [ABSENT_FAULT_STOP] = {"the fault's stop", 4},
     [ABSENT_NET] = {"the network", 5},
     [ABSENT_SLOTS] = {"the image slots", 6},
 };
@@ -51,106 +39,6 @@ static void absent_say(absent_part_t part) {
         absent_said[part] = true;
         printf("ESP32-S3: %s not here yet (ADR-007, gate %d)\n", absent_parts[part].name, absent_parts[part].gate);
     }
-}
-
-
-// --- The serial ports (chip_serial.h): nothing comes. A read given a time waits it out, as a quiet port does, so a
-// reader's loop sleeps as it would
-
-void chip_serial_open(unsigned int port, unsigned int tx_pin, unsigned int rx_pin, uint32_t baud) {
-    (void) port;
-    (void) tx_pin;
-    (void) rx_pin;
-    (void) baud;
-    absent_say(ABSENT_SERIAL);
-}
-
-void chip_serial_format(unsigned int port, unsigned int data_bits, unsigned int stop_bits, chip_serial_parity_t parity) {
-    (void) port;
-    (void) data_bits;
-    (void) stop_bits;
-    (void) parity;
-}
-
-void chip_serial_baud(unsigned int port, uint32_t baud) {
-    (void) port;
-    (void) baud;
-}
-
-int chip_serial_read(unsigned int port) {
-    (void) port;
-    return CHIP_SERIAL_NONE;
-}
-
-int chip_serial_read_within(unsigned int port, uint32_t timeout_us) {
-    (void) port;
-    TickType_t ticks = (TickType_t) (timeout_us / 1000 * configTICK_RATE_HZ / 1000);
-    if (ticks > 0 && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
-        vTaskDelay(ticks);
-    }
-    return CHIP_SERIAL_NONE;
-}
-
-void chip_serial_write(unsigned int port, const uint8_t *data, size_t len) {
-    (void) port;
-    (void) data;
-    (void) len;
-}
-
-
-// --- The step pulses (step_pulses.h): none can be claimed, so the motors refuse to start
-
-bool step_pulses_init(unsigned int channel, unsigned int step_pin) {
-    (void) channel;
-    (void) step_pin;
-    absent_say(ABSENT_STEP_PULSES);
-    return false;
-}
-
-void step_pulses_set_rate(unsigned int channel, float steps_per_s) {
-    (void) channel;
-    (void) steps_per_s;
-}
-
-float step_pulses_get_rate(unsigned int channel) {
-    (void) channel;
-    return 0.0f;
-}
-
-void step_pulses_feed(void) {
-}
-
-void step_pulses_get_stats(unsigned int channel, step_pulses_stats_t *stats) {
-    (void) channel;
-    memset(stats, 0, sizeof(*stats));
-}
-
-void step_pulses_fault_stop(void) {
-}
-
-
-// --- The servos (chip_servo.h)
-
-bool chip_servo_open(unsigned int pin0, unsigned int pin1) {
-    (void) pin0;
-    (void) pin1;
-    absent_say(ABSENT_SERVO);
-    return false;
-}
-
-void chip_servo_set(uint16_t width0, uint16_t width1) {
-    (void) width0;
-    (void) width1;
-}
-
-
-// --- The fault's stop (fault_handler.h): kept for gate 4, which hooks it to ESP-IDF's panic
-
-static void (*fault_stop)(void);
-
-void fault_handler_set_stop(void (*stop)(void)) {
-    fault_stop = stop;
-    absent_say(ABSENT_FAULT_STOP);
 }
 
 

@@ -16,6 +16,8 @@ set(OT_BOARD_INCLUDE_DIR ${CMAKE_CURRENT_LIST_DIR}/include)
 set(OT_BOARD_SDKCONFIG_DEFAULTS ${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults)
 # The components the S3's side of the platform brings in place of ESP-IDF's own (their README says why)
 set(OT_BOARD_IDF_COMPONENT_DIRS ${SRC_DIRECTORY}/platform/esp32s3/components)
+# ESP-IDF's bootloader's own components: the motors' pins taken in its first hook (ADR-007, gate 4)
+set(OT_BOARD_BOOTLOADER_COMPONENT_DIRS ${CMAKE_CURRENT_LIST_DIR}/bootloader/ot_motor_pins)
 
 # Each module's optimisation: ours at -O0 (cmake/ot_idf_project.cmake), for debugging, as on the Pico, unless named
 # here, as

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "chip.h"
+#include "configuration.h"
 
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -19,6 +20,8 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "soc/gpio_reg.h"
+#include "soc/soc.h"
 
 // The console's buffers: out large enough for a snap's lines, as the RP chips' RTT has it; in for a whole command line
 #define CHIP_CONSOLE_TX_BYTES 2048
@@ -101,6 +104,19 @@ void chip_console_start(void) {
     printf("Chip: ESP32-S3, flash %lu KB, PSRAM %u KB, internal RAM free %u bytes\n",
            (unsigned long) (flash_bytes / 1024), (unsigned) (esp_psram_get_size() / 1024),
            (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
+    // The motors' pins as the bootloader left them (ADR-007, gate 4: its hook takes them): an output and its level
+    // each, EN then STEP, the coarse motor's then the fine one's. Nothing of the firmware has touched them yet
+    static const unsigned int pins[] = {COARSE_MOTOR_EN_PIN, COARSE_MOTOR_STEP_PIN, FINE_MOTOR_EN_PIN,
+                                        FINE_MOTOR_STEP_PIN};
+    char said[4][8];
+    for (unsigned int idx = 0; idx < 4; idx += 1) {
+        unsigned int pin = pins[idx];
+        uint32_t enabled = REG_READ(pin < 32 ? GPIO_ENABLE_REG : GPIO_ENABLE1_REG) >> (pin % 32) & 1u;
+        uint32_t level = REG_READ(pin < 32 ? GPIO_OUT_REG : GPIO_OUT1_REG) >> (pin % 32) & 1u;
+        snprintf(said[idx], sizeof(said[idx]), "%s", enabled ? (level ? "high" : "low") : "input");
+    }
+    printf("Motor pins at the start: coarse EN %s STEP %s, fine EN %s STEP %s\n", said[0], said[1], said[2], said[3]);
 }
 
 

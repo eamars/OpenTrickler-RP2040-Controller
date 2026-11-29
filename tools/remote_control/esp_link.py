@@ -120,7 +120,11 @@ class SerialLink:
                 time.sleep(0.05)
                 continue
             try:
-                data = self.port.read(4096)
+                # A byte, then what else has come: a read of more waits out its whole timeout for bytes that may
+                # not come (pySerial on Windows), and every reply was 0.1 s late
+                data = self.port.read(1)
+                if data:
+                    data += self.port.read(self.port.in_waiting)
             except (serial.SerialException, OSError, TypeError, AttributeError):
                 self._reopen()
                 continue

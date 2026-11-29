@@ -72,6 +72,10 @@ include("$ENV{IDF_PATH}/tools/cmake/project.cmake")
 
 # What every module compiles with, as the Pico's image gives its modules: the parts this build carries, its board's
 # name, the test builds' switches
+# The board's components of ESP-IDF's bootloader, built into it (board.cmake)
+foreach(dir IN LISTS OT_BOARD_BOOTLOADER_COMPONENT_DIRS)
+    idf_build_set_property(BOOTLOADER_EXTRA_COMPONENT_DIRS "${dir}" APPEND)
+endforeach()
 idf_build_set_property(COMPILE_DEFINITIONS "OT_BOARD_NAME=\"${OT_BOARD}\"" APPEND)
 foreach(definition IN LISTS OT_FEATURE_DEFINITIONS OT_TEST_DEFINITIONS)
     idf_build_set_property(COMPILE_DEFINITIONS "${definition}" APPEND)

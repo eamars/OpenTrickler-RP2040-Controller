@@ -212,3 +212,60 @@ The image: 1,011,744 bytes, 24% of its slot.
 
 - Gate 4: the charge's `no_storage` refusal, `reach`'s charge screens, the main page and `start_faults` in the tour. Gate 5: the title's Wi-Fi mark, so `menu_tour --compare` passes whole; the board's LED.
 - At the ADR's end: E3's second part (a setting changed on the ESP32 read back by the Pico 2 W); the knob's two LEDs at #0f0f0f looked at on the Pico 2 W; `RC_TEST_SAVE_CUT`'s hook; `RC_TEST_I2C_HELD_LOW` on the ESP32 (the data line held low under the I2C's own drive, B4); each stack sized from what the gates measured.
+
+## Gate 4: the motors and the scale
+
+The owner, 2026-11-29: "Start gate 4". Built the same day on `adr007_gate2`, in the V2.1 controller's socket (the Pico 2 W's, with the A&D on it).
+
+### The owner's words, on the way
+
+- **The servo gate last:** "Servo gates are not calibrated on this unit, so please only do tiny moves", then "Or, skip the servo gate to the last." The servos stayed absent on the S3 until the motors and the scale were proven; a width on a servo of the controller is the owner's word first, a tiny move from where it sits.
+- **No cup, no powder:** "There is no cup and no powder in the hopper, so you are free to test the motor functionality." Runs that turn the motors take `--most-pour 1` (the scale still read before and after). `--no-cup-check` lets a run go only when the scale gives no reading; with a reading the 600 gr limit holds.
+- **A real profile for a simulated charge:** "Please don't use profile with 0 gain. It won't work. I need you to switch to a real profile for simualted charge test." The chosen load, Load 1, runs NewProfile7, its gains all 0; the first `charge_cycle` was stopped there (below). Load 1 was pointed live at AR2209,gr (gains set, 10.84 a coarse turn and 0.8333 a fine one), never stored; `charge_cycle` puts Load 1 back as stored at its end.
+
+### What was built
+
+`src/platform/esp32s3`, the rest of the motors' and the scale's interfaces, on ESP-IDF's drivers:
+- **the motor pins first** (`src/boards/esp32s3_pico/bootloader/ot_motor_pins`): a component of ESP-IDF's bootloader (`BOOTLOADER_EXTRA_COMPONENT_DIRS`, named by the board's `board.cmake`) whose first hook, before the bootloader's own start, drives both drivers' EN high and their STEP and DIR low, by registers and the ROM's calls. The app's first line says the pins as it finds them, before anything of it touches them;
+- **the serial ports** (`chip_serial_esp32s3.c`): UART1 (the scale) and UART2 (the TMC line), the driver's interrupt taking each byte as it comes (a threshold of one byte), so a reader asleep in `uart_read_bytes()` wakes at each byte;
+- **the step pulses** (`step_pulses_esp32s3.c`): an RMT channel a motor at 80 MHz (12.5 ns), a PCNT unit counting each STEP pin's rising edges. Only the steps fed are made, as on the RP chips: a segment of 2 ms at least a feed, one made and one waiting. A rate whose half period a symbol's half holds (from some 1,221 steps a second) is one transaction, the step's symbol repeated by the RMT's own loop count, so a late interrupt cannot make steps that were not fed; a slower one is its steps' pieces, each ending low. **A stop drops what waits:** ESP-IDF's `rmt_disable()` keeps a waiting transaction and starts it at the enable, so each waiting one's symbol is made a blink of low first (the encoder copies a symbol only when its transaction starts). The motors turn DIR only after a stop;
+- **the fault's stop** (`fault_handler_esp32s3.c`): ESP-IDF's `esp_panic_handler()` wrapped by the linker, as Espressif's own panic test does, so every panic (an exception, an assert, an abort, the interrupt watchdog) runs the motors' stop first: each STEP pin taken from its RMT channel and driven low, then the drivers' EN high. ESP-IDF has stalled the other core by then;
+- **the servos** (`chip_servo_esp32s3.c`): LEDC at 50 Hz on one timer, a channel a pin, 14 bits; each opens at width 0, no pulse. Its two widths are written one after the other, so when a period starts between the two writes the second comes 20 ms after the first: chip_servo.h's "at the same moment" is not held (F8, the owner's word).
+
+`rc_run.py pulses` has its ESP32 form (`pulses_esp`): no probe watches the pins, so the fault test builds (`RC_TEST_FAULT=1` and `2`, built for the S3 as `build_esp32s3_fault1` and `2`) read the step counters from inside the panic, on either side of the stop, and print them (`@pulses`).
+
+### On the board
+
+The controller is the Pico 2 W's, with its stored settings (256 microsteps, 5 rev/s at most, the coarse gear 1.25, the fine 1.818) and the A&D on its scale port.
+
+- **F7, the motor pins:** "Motor pins at the start: coarse EN high STEP low, fine EN high STEP low", at every start: outputs before the app touches them, which only the bootloader's hook makes them. From power-on to that hook (the ROM's time) the S3 holds none: the driver modules' pull-ups keep EN high through it (gate 1). Not timed: no instrument.
+- **The drivers on the S3's UART:** both set up at the start (`drivers=ok,ok`, 245 and 490 mA given); `tmc coarse|fine setup 20` each: 189 writes, no retry, no failure, each driver's own count of writes agreeing (IFCNT 198).
+- **The scale's frames on the S3's UART** (`scale_frames`): every frame a number. Idle 1,256 of 1,256; through 5 hand-overs from the simulated scale 418 of 418; through 2 restarts 235 of 235; with both motors at a throw's speeds for 60 s 1,265 of 1,265. A frame every 48 ms, 50 ms at most.
+- **The step counts:** at 1 rev/s, 88,354 steps counted on the coarse pin of 88,362 fed, 60,761 of 60,770 on the fine one: each stop cut the 8 or 9 steps of its last slow segment, as the RP chips' stop drops its FIFO. No late feed (`underruns=0`) through every run, a charge's among them.
+- **`charge_cycle` on AR2209,gr: `VERDICT PASS`**, 30.000 of 30.000 in 14.58 s, the fine tube's part 7.90 s, and its next start. On NewProfile7 (all gains 0) the first run stuck in the charge controller's forecast fit (`fit`, `parcel_at_s`, `charge_controller.c:95`), the job task holding a core for seconds, ESP-IDF's task watchdog saying so every 5 s, until a reset: the profile the owner says will not work. How long the Pico takes there was not tried.
+- **F6, `pulses` in its ESP32 form: `VERDICT PASS`.** (a) A reset through RTS: the start after it found the motor pins as the bootloader took them. (b) The assert build: 41 coarse steps in the 1 ms as the fault came (1 rev/s is 41 a millisecond), none in the 50 ms after the stop. (c) The hard fault (a call through address 0, `InstrFetchProhibited`): 37, then none. The `@pulses` line comes before ESP-IDF's own panic print: the stop runs first. The watchdog's case was not run on its own: the interrupt watchdog's panic takes the same path; the task watchdog only prints, and a firmware that stops feeding is a motor that stops within two segments.
+- **F5, the rates, by the chip's own counter** (no logic analyser, the owner's word in gate 1): the steps counted on the pin over a timed span at a steady speed. The lowest the stored settings ask (the fine motor at 0.01 rev/s): 2,805 steps in 10.062 s, 278.8 a second, against 281.60 fed (1.0% slow). The highest (the coarse at its 5 rev/s cap): 1,033,498 in 5.082 s, 203,365 a second, against 204,603.58 fed (0.6% slow). The rates fed are the clock's rounding of those asked (40,962.62 for 40,960 at 1 rev/s). **The shortfall is some 12 us of low between two RMT transactions**, while ESP-IDF's interrupt starts the next: one a 2 ms segment at speed, three a step at the slowest. The RP chips' PIO loses 5 cycles (33 ns) a segment. The RMT's interrupt is in IRAM already (ESP-IDF's default). Left as it is: the charge's loop closes on the weight; weighed at the close against the Pico 2 W with the owner's real throw. Fewer transactions for a slow segment is the change ready if it matters there.
+- **The servos' widths, measured with no servo moved:** a throwaway build put a third LEDC channel on the servos' 50 Hz timer onto GPIO10 (the Pico socket's ADC_VREF, not connected on V2.1) and read it with an RMT receiver at 100 ns. Each of servo_gate's widths, three reads each, the same each time:
+
+  | Duty (servo_gate) | Width | ESP32-S3, measured | Pico 2 W, from its PWM's counts |
+  |---|---|---|---|
+  | 0.02, the setting's least | 1310 | 400.4 us | 400.1 us |
+  | 0.05, shutter 0 open, stored | 3276 | 999.8 us | 1,000.5 us |
+  | 0.09, shutter 0 closed, stored | 5898 | 1,800.6 us | 1,801.4 us |
+  | 0.12 | 7864 | 2,399.9 us | 2,401.8 us |
+
+  Within 2 us, under 0.1% (E3: the nearest the S3 gives). The Pico's period is 65,484 counts of 305.42 ns, not the interface's 65,535, so its widths are that much the longer. The servos on the controller were not moved: the gate is off (`enable=false`) and, with it off, nothing sets a width.
+- **The stacks with the parts running:** the motors' task used 1,040 bytes and the scale's reader 1,588: each more than the Pico's whole size for it (1,024 and 1,536). The doubled stacks are needed until the close sizes each.
+- **The charge controller's cost:** after one throw, `charge_reading_us=4531/2437` (most and mean), `charge_tick_us=278/21`. The Pico units' logs show a mean of some 220 to 240 us a reading, over many throws and the quiet between: not like for like. Weighed at the close, the Pico 2 W on the same profile beside it.
+- **What gate 3 left for the drivers:**
+  - `menu_tour --compare`: the main page's title "OpenTrickler" again, its first row and the start's notes naming "No radio" alone (gate 5); the Scale page now the same as the Pico 2 W's. The other differences as in gate 3: the title's Wi-Fi mark, and the data stored since the baseline;
+  - **`reach`: `VERDICT PASS`**, every element of every page, the charge's screens and the page its Change opens among them (Load 1 on AR2209,gr, live);
+  - `RC_TEST_EEPROM_ABSENT`: `charge 30` refused "no_storage: the settings' EEPROM does not answer", `calibrate scale` "no_storage", as on the Pico.
+- **The console's replies came 0.1 s late, on the PC's side:** `esp_link` read up to 4,096 bytes with a 0.1 s timeout, and pySerial on Windows waits out the whole timeout for them. `reach`'s first run missed the Change page so: the simulated cup is lifted 3 s after a throw and put back 3 s later, and its turning took longer. Now a byte, then what else has come: a `press` answered in some 65 ms, as the Pico 2 W's (66 ms through RTT).
+- **One console reply lost** (T2): in `reach`'s second run (on NewProfile7, by my error: `reach` puts Load 1 back as stored at its end, and it was not set again), a `press cw 1` was done (the next screen showed its focus moved) and its `@ok press` never reached the PC, nor ran into the next line. One in some 6,600 commands to the ESP32 that day; 400 of 400 in a row after it. Open: watched for in gate 5's longer runs, ESP-IDF's console driver's dropping of bytes when its host is slow the first place to look.
+
+### For later
+
+- Gate 5: `charge_fault` (it reads the charge's settings and asks its purge over the web API); a lost console reply looked for in the long runs.
+- The servos turned on the controller: the owner's word first, the gate not being calibrated ("only do tiny moves"); and whether the two widths may come a period apart (F8).
+- At the close: the rates against the Pico 2 W (F5); the charge controller's cost against it; the motor pins through the ROM's time, on V3's board, where pulls can hold them (handed on).

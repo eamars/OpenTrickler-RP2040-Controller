@@ -3876,6 +3876,9 @@ class Session:
             assert_elf: the ELF built with RC_TEST_FAULT=1.
             hardfault_elf: the ELF built with RC_TEST_FAULT=2.
         """
+        if self.board.get("kind") == "esp":
+            self.pulses_esp(assert_elf, hardfault_elf)
+            return
         if self.needs_probe("pulses"):
             return
         if self.board["step_status"] is None:
@@ -3952,6 +3955,93 @@ class Session:
                 self.console.command("motor coarse 0", timeout=1.0, recover=False)
 
         self.flash(normal_elf)
+
+    def pulses_esp(self, assert_elf, hardfault_elf):
+        """
+        `pulses` on an ESP32 board (ADR-007, gate 4), which has no probe to watch its pins: the chip's own step
+        counters. With the coarse trickler at 1 rev/s:
+        - a reset through the chip's RTS: no peripheral runs across it; the start after it finds the motor pins as
+          the bootloader's hook took them (EN high, STEP low);
+        - the assert and the hard-fault test builds (RC_TEST_FAULT=1 and 2, `build_esp32s3_fault1` and `2` unless
+          given): each prints from inside the panic its counters' steps in the 1 ms as the fault came and in the
+          50 ms after the motors' stop (fault_handler_esp32s3.c). A case passes on steps before and none after.
+        Ends on the normal build.
+        """
+        normal_elf = self.elf
+        builds = {"assert": (assert_elf, "build_esp32s3_fault1"), "hard fault": (hardfault_elf, "build_esp32s3_fault2")}
+
+        def coarse_made():
+            reply = self.console.command("motor")
+            match = re.search(r"coarse_made=(\d+)", reply or "")
+            return int(match.group(1)) if match else None
+
+        def start_coarse(case):
+            deadline = time.monotonic() + PULSES_MENU_WAIT_S
+            reply = self.console.command("motor coarse 1")
+            while reply is not None and "a mode is running" in reply and time.monotonic() < deadline:
+                time.sleep(0.2)
+                reply = self.console.command("motor coarse 1")
+            if reply is None or not reply.startswith("@ok"):
+                self.fail(f'{case}: "motor coarse 1": {reply}')
+                return False
+            time.sleep(1.5)     # the ramp
+            first = coarse_made()
+            time.sleep(0.2)
+            second = coarse_made()
+            if first is None or second is None or second <= first:
+                self.fail(f"{case}: the coarse trickler did not start pulsing ({first}, {second})")
+                return False
+            return True
+
+        # (a) a reset through the chip's RTS
+        if start_coarse("reset"):
+            logged = self.log.path.stat().st_size        # the start's lines, read from the log: a wait drains them
+            self.serial.hard_reset()
+            self.wait_for_console()
+            with self.log.path.open(encoding="utf-8", errors="replace") as log:
+                log.seek(logged)
+                seen = [line.split("unit    ", 1)[-1].rstrip("\n") for line in log if "unit    " in line]
+            pins = next((line for line in seen if line.startswith("Motor pins at the start:")), None)
+            self.log.write("rc", f"(a) reset: {pins or 'no line of the motor pins at the start'}")
+            if pins != "Motor pins at the start: coarse EN high STEP low, fine EN high STEP low":
+                self.fail(f"(a) reset: the motor pins at the start: {pins}")
+
+        # (b), (c): each test build faults 10 s after its start; its line is waited for 15 s from then
+        self.console.expect_fault = True
+        for case, (given, folder) in builds.items():
+            elf = Path(given)
+            if elf.parent.name.startswith(("build_w_", "build_2w_")):
+                elf = REPO / folder / "app.elf"
+            before = len(self.failures)
+            self.flash(elf)
+            if len(self.failures) > before:
+                self.console.command("motor coarse 0")
+                self.fail(f"pulses: {elf} did not flash: its case is not run")
+                continue
+            flashed = time.monotonic()
+            if not start_coarse(case):
+                continue
+            line = None
+            while line is None and time.monotonic() < flashed + 25:
+                try:
+                    got = self.console.lines.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if got.startswith("@pulses "):
+                    line = got
+            self.log.write("rc", f"({case}) {line or 'no @pulses line'}")
+            match = re.search(r"before_1ms=(-?\d+),(-?\d+) after_50ms=(-?\d+),(-?\d+) stop=(\d)", line or "")
+            if match is None:
+                self.fail(f"({case}) no @pulses line from the panic")
+            else:
+                ran, after_coarse, after_fine, stop = (int(match.group(1)), int(match.group(3)),
+                                                       int(match.group(4)), int(match.group(5)))
+                if stop != 1 or ran <= 0 or after_coarse != 0 or after_fine != 0:
+                    self.fail(f"({case}) the step pulses: {ran} steps as the fault came, then "
+                              f"{after_coarse} and {after_fine} after the stop (stop handed over: {stop})")
+            self.wait_for_console()
+        self.flash(normal_elf)
+        self.console.expect_fault = False
 
     def update_state(self, elf, wait_s):
         """

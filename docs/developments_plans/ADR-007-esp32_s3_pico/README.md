@@ -237,6 +237,12 @@ Each gate approved and built on its own, proven on the board before the next, an
 - **The motor pins taken first at the start,** EN high and STEP low, as early as ESP-IDF allows (its bootloader's hook, if that is earliest): on the S3 they float until then (gate 1), where the RP chips' pull-downs hold them.
 - Proof: `tmc <coarse|fine> setup`, `scale_frames` with the A&D, `charge_cycle`, `charge_fault`, `pulses` in its ESP32 form (F6); the rates on a logic analyser against the Pico 2 W's (F5); the motor pins from power-on with this firmware (F7); the servos' widths measured.
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the serial ports, the step pulses (RMT, counted by PCNT), the fault's stop and the servos on ESP-IDF's drivers; the motor pins taken in the bootloader's first hook. The drivers set up over the S3's UART with no failed write; every A&D frame read, idle and with both motors turning; `charge_cycle` and `reach` whole; `pulses` in its ESP32 form, the chip's own counters read inside the panic: steps as the fault came, none after the stop. What differs from the plan:
+- **no logic analyser** (the owner, gate 1): the rates by the chip's own counter. They run 0.6% (the highest) to 1.0% (the lowest) under the rate fed, some 12 us of low between two RMT transactions; weighed at the close against the Pico 2 W (F5);
+- **the servos last** (the owner: the bench's gate is not calibrated): their widths measured on a pin no servo is on, within 2 us of the Pico 2 W's; the servos on the controller not moved, and their two widths may take effect a period apart (F8), both the owner's word;
+- **`charge_fault` in gate 5:** it reads the charge's settings and asks its purge over the web API;
+- **the motor pins through the ROM's time** are the board's to hold (the driver modules' pull-ups keep EN high): handed to V3's board.
+
 ### Gate 5: the network
 
 - Wi-Fi as a station and as the hotspot, the captive portal's DHCP and DNS, mDNS, the web on ESP-IDF's lwIP, `net`.
