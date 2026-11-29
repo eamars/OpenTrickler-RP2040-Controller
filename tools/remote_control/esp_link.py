@@ -1,0 +1,217 @@
+"""An ESP32 board's link for rc_run.py (ADR-007, gate 2): its console on the chip's own USB, and esptool on the same port.
+
+The Pico boards are reached through the debug probe (openocd, RTT). An ESP32-S3 is reached through its own USB, its
+Serial/JTAG port, which ESP-IDF's console uses (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG). What gate 1 found of it:
+- the port's USB serial number is the chip's MAC, so the unit is found by its own id, never by a default port: more
+  than one ESP32 can be on the PC;
+- it goes away while the chip restarts and comes back within a second: a reader waits for it and opens it again;
+- opening it with DTR and RTS low does not restart the chip.
+
+esptool comes from the ESP-IDF installation the build used (IDF_PYTHON_ENV_PATH, as configure_env sets it), or PATH.
+"""
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import serial
+from serial.tools import list_ports
+
+# The S3's own USB Serial/JTAG port
+ESP_USB_JTAG = (0x303A, 0x1001)
+BAUD = 115200
+REOPEN_S = 15.0         # how long the port may be away (a restart, a write of the flash) before the link gives up
+FLASH_BAUD = 460800
+
+
+def find_port(mac):
+    """
+    The serial port of the ESP32 whose chip has this MAC: its USB Serial/JTAG port's serial number.
+
+    Args:
+        mac: the chip's MAC, as "d0:cf:13:51:18:a4" (any case).
+
+    Returns:
+        The port's device name ("COM9"), or None when no such port is there now.
+    """
+    wanted = mac.strip().upper()
+    for port in list_ports.comports():
+        if (port.vid, port.pid) == ESP_USB_JTAG and (port.serial_number or "").upper() == wanted:
+            return port.device
+    return None
+
+
+def esptool_command():
+    """
+    esptool, from the ESP-IDF installation's Python environment, or PATH.
+
+    Returns:
+        The command as a list.
+    """
+    env = os.environ.get("IDF_PYTHON_ENV_PATH")
+    if env:
+        for candidate in (Path(env) / "Scripts" / "esptool.exe", Path(env) / "bin" / "esptool"):
+            if candidate.exists():
+                return [str(candidate)]
+    found = shutil.which("esptool") or shutil.which("esptool.py")
+    if found:
+        return [found]
+    raise RuntimeError("no esptool: run configure_env first (IDF_PYTHON_ENV_PATH), or put esptool on PATH")
+
+
+class SerialLink:
+    """The console's bytes over the chip's USB, the port opened again whenever it comes back."""
+
+    def __init__(self, mac, log):
+        """
+        Find the unit's port and open it.
+
+        Args:
+            mac: the chip's MAC (its port's USB serial number).
+            log: the SessionLog.
+        """
+        if not mac:
+            raise RuntimeError("an ESP32 board's unit is named by its chip's MAC: --mac (or OT_ESP32_MAC)")
+        self.mac = mac
+        self.log = log
+        self.lock = threading.Lock()
+        self.port = None
+        self.paused = False
+        self.closed = False
+        self.drops = 0
+        self._open(REOPEN_S)
+        self.log.write("rc", f"the unit {self.mac} on {self.port.port}")
+
+    def _open(self, wait_s):
+        deadline = time.monotonic() + wait_s
+        while True:
+            device = find_port(self.mac)
+            if device is not None:
+                port = serial.Serial()
+                port.port = device
+                port.baudrate = BAUD
+                port.timeout = 0.1
+                port.dtr = False
+                port.rts = False
+                try:
+                    port.open()
+                    self.port = port
+                    return
+                except serial.SerialException:
+                    pass
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"no ESP32 with the MAC {self.mac} on any port within {wait_s:.0f} s")
+            time.sleep(0.1)
+
+    def recv(self):
+        """
+        Bytes from the console, waiting for some. While the port is away (the chip restarting), it is waited for.
+
+        Returns:
+            The bytes; b"" only once the link is closed.
+        """
+        while True:
+            if self.closed:
+                return b""
+            if self.paused or self.port is None:
+                time.sleep(0.05)
+                continue
+            try:
+                data = self.port.read(4096)
+            except (serial.SerialException, OSError, TypeError, AttributeError):
+                self._reopen()
+                continue
+            if data:
+                return data
+
+    def _reopen(self):
+        with self.lock:
+            if self.closed or self.paused:
+                return
+            try:
+                self.port.close()
+            except Exception:
+                pass
+            self.port = None
+            self.drops += 1
+            started = time.monotonic()
+            try:
+                self._open(REOPEN_S)
+            except RuntimeError as error:
+                self.log.write("rc", f"the console's port did not come back: {error}")
+                self.closed = True
+                return
+            self.log.write("rc", f"the console's port came back after {time.monotonic() - started:.1f} s")
+
+    def send(self, data):
+        """Bytes to the console; once again after the port comes back, if it was away."""
+        for _ in range(2):
+            with self.lock:
+                port = self.port
+            if port is not None:
+                try:
+                    port.write(data)
+                    return
+                except (serial.SerialException, OSError):
+                    pass
+            self._reopen()
+        raise OSError("the console's port is away")
+
+    def hard_reset(self):
+        """
+        The chip reset through its USB, as esptool resets it: EN held low by RTS, DTR low, then let go. The port goes
+        away and comes back.
+        """
+        with self.lock:
+            self.port.dtr = False
+            self.port.rts = True
+            time.sleep(0.2)
+            self.port.rts = False
+        self.log.write("rc", "the chip reset through its USB (RTS)")
+
+    def write_flash(self, build, chip):
+        """
+        A full install through esptool on the same port: the whole flash erased, then what the build's flash_args
+        names (the bootloader, the partition table, the slots' data, the image in the first slot), each verified by
+        its hash. The console's port is let go meanwhile and taken again after.
+
+        Args:
+            build: the build folder (flash_args beside the ELF).
+            chip: esptool's name for the chip ("esp32s3").
+
+        Returns:
+            (written, verified): the images flash_args names, and how many esptool verified.
+        """
+        args_file = Path(build) / "flash_args"
+        written = sum(1 for line in args_file.read_text().splitlines() if line.strip().startswith("0x"))
+        with self.lock:
+            self.paused = True
+            device = self.port.port
+            self.port.close()
+            self.port = None
+        try:
+            command = esptool_command() + ["--chip", chip, "-p", device, "-b", str(FLASH_BAUD), "--before",
+                                           "default-reset", "--after", "hard-reset", "write-flash", "--erase-all",
+                                           "@flash_args"]
+            self.log.write("rc", "> " + " ".join(command))
+            done = subprocess.run(command, cwd=build, capture_output=True, text=True, errors="replace")
+            for line in (done.stdout + done.stderr).splitlines():
+                self.log.write("esptool", line)
+            verified = (done.stdout + done.stderr).count("Hash of data verified")
+            return written, verified if done.returncode == 0 else 0
+        finally:
+            with self.lock:
+                self.paused = False
+            self._open(REOPEN_S)
+
+    def close(self):
+        self.closed = True
+        with self.lock:
+            if self.port is not None:
+                try:
+                    self.port.close()
+                except Exception:
+                    pass

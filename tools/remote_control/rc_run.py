@@ -43,6 +43,7 @@ import urllib.request
 import zlib
 from pathlib import Path
 
+import esp_link
 import unit_api
 
 
@@ -106,6 +107,11 @@ BOARDS = {
         # What a watchdog restart keeps and a power cut clears: the watchdog's eight scratch registers and the power
         # manager's, where the update's note lives (src/platform/rp2/update_slots_rp2350.c)
         "power_scratch": [0x400D800C, 0x401000B0],
+    },
+    # The Waveshare ESP32-S3-Pico in the controller's socket (ADR-007): no probe. Its console and its flash through its
+    # own USB, the unit found by its chip's MAC (esp_link.py). A command that needs the probe says so on it
+    "esp32s3_pico": {
+        "kind": "esp", "chip": "esp32s3", "build": "build_esp32s3",
     },
 }
 SECTOR_BYTES = 4096
@@ -1193,10 +1199,34 @@ class Openocd:
         self.process.wait(timeout=10)
 
 
-class Console:
-    """The unit's console, through openocd's RTT server."""
+class RttLink:
+    """A Pico board's console bytes: openocd's RTT server, through the probe."""
 
-    def __init__(self, log, failures, recover_link=None):
+    def __init__(self):
+        self.sock = socket.create_connection(("127.0.0.1", RTT_PORT), timeout=10)
+        self.sock.settimeout(None)
+
+    def recv(self):
+        """Bytes from the console, waiting for some; b"" once the server closed."""
+        return self.sock.recv(4096)
+
+    def send(self, data):
+        self.sock.sendall(data)
+
+    def close(self):
+        self.sock.close()
+
+
+# A line that shows a fault: an assert or the RP chips' panic, and ESP-IDF's panic, abort, assert, stack and watchdog
+# lines (ADR-007, T2), which never come from a Pico
+CONSOLE_FAULTS = ("Guru Meditation Error", "abort() was called", "assert failed:", "Stack canary watchpoint",
+                  "***ERROR*** A stack overflow", "Task watchdog got triggered", "Interrupt wdt timeout")
+
+
+class Console:
+    """The unit's console, through a link: openocd's RTT server for a Pico, the chip's own USB for an ESP32."""
+
+    def __init__(self, log, failures, recover_link=None, link=None):
         """
         Connect to the RTT server and start reading lines.
 
@@ -1205,6 +1235,7 @@ class Console:
             failures: the run's list of failure reasons, appended to when a line shows one.
             recover_link: called when a reply is late; returns True when it found the probe's link lost and
                 started RTT again, so the reply can still come.
+            link: where the bytes come and go (RttLink by default; esp_link.SerialLink for an ESP32 board).
         """
         self.log = log
         self.failures = failures
@@ -1213,15 +1244,14 @@ class Console:
         self.tap_lines = []         # (host time, "@sf ..." line), from the scale tap
         self.charge_events = []     # (host time, "Charge: ..." line), the charge's pauses and ends
         self.lines = queue.Queue()
-        self.sock = socket.create_connection(("127.0.0.1", RTT_PORT), timeout=10)
-        self.sock.settimeout(None)
+        self.link = link if link is not None else RttLink()
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
         buffer = b""
         while True:
             try:
-                chunk = self.sock.recv(4096)
+                chunk = self.link.recv()
             except OSError:
                 return
             if not chunk:
@@ -1231,7 +1261,8 @@ class Console:
             for raw in complete:
                 line = raw.decode(errors="replace").rstrip("\r")
                 self.log.write("unit", line)
-                if ("assertion" in line.lower() or "PANIC" in line) and not self.expect_fault:
+                if ("assertion" in line.lower() or "PANIC" in line or any(fault in line for fault in CONSOLE_FAULTS)) \
+                        and not self.expect_fault:
                     self.failures.append(f"console: {line}")
                 if line.startswith("@sf "):
                     # A frame from the scale tap (ADR-013): kept apart, with when it was read, so the replies to
@@ -1264,7 +1295,7 @@ class Console:
         self.drain()
         self.data_lines = []    # the `@` lines the command sent before its reply (a snap's)
         self.log.write("rc", f"> {line}")
-        self.sock.sendall(line.encode() + b"\n")
+        self.link.send(line.encode() + b"\n")
         deadline = time.monotonic() + timeout
         recovered = False
         while True:
@@ -1285,7 +1316,7 @@ class Console:
                 self.data_lines.append(reply)
 
     def close(self):
-        self.sock.close()
+        self.link.close()
 
 
 class Session:
@@ -1293,6 +1324,7 @@ class Session:
 
     def __init__(self, args, name):
         self.board = BOARDS[args.board]
+        self.args_board = args.board
         self.elf = Path(args.elf) if args.elf else REPO / self.board["build"] / "app.elf"
         self.log = SessionLog(name)
         self.failures = []
@@ -1301,15 +1333,35 @@ class Session:
         threading.excepthook = self.thread_died
         self.last_up = None
         self.log.write("rc", f"board {args.board}, elf {self.elf}")
+        self.link_drops = 0
+        if self.board.get("kind") == "esp":
+            # An ESP32 board (ADR-007): no probe and no openocd; the console on the chip's own USB
+            self.openocd = None
+            self.link_seen = 0
+            self.serial = esp_link.SerialLink(args.mac or os.environ.get("OT_ESP32_MAC"), self.log)
+            self.console = Console(self.log, self.failures, None, link=self.serial)
+            return
+        self.serial = None
         self.openocd = Openocd(self.board, self.log)
         try:
             self.openocd.rtt_start(self.elf)
         except Exception:
             self.openocd.close()    # or it holds the probe and the Tcl port for the next session
             raise
-        self.link_drops = 0
         self.link_seen = len(self.openocd.output)   # openocd's lines already looked at for a dropped link
         self.console = Console(self.log, self.failures, self.recover_link)
+
+    def needs_probe(self, what):
+        """
+        A command that drives the chip through the probe, on a board with none (an ESP32's): failed, said why.
+
+        Returns:
+            True when there is no probe, and the command is not to go on.
+        """
+        if self.openocd is not None:
+            return False
+        self.fail(f"{what} needs the debug probe, which {self.args_board} has none of (ADR-007: not built for it yet)")
+        return True
 
     def recover_link(self):
         """
@@ -1391,17 +1443,20 @@ class Session:
         deadline = time.monotonic() + CONSOLE_TIMEOUT_S
         try:
             while time.monotonic() < deadline:
-                self.openocd.rtt_start(self.elf)
+                if self.openocd is not None:
+                    self.openocd.rtt_start(self.elf)
                 reply = self.console.command("state", timeout=1.0, recover=False)
                 if reply is not None:
                     self.check_up(reply)
                     return reply
             self.fail(f"the console did not answer within {CONSOLE_TIMEOUT_S:.0f} s of a restart")
-            for description in self.openocd.where_cores_are(self.elf):
-                self.log.write("rc", f"with no console: {description}")
+            if self.openocd is not None:
+                for description in self.openocd.where_cores_are(self.elf):
+                    self.log.write("rc", f"with no console: {description}")
             return None
         finally:
-            self.link_seen = len(self.openocd.output)   # RTT failing across a restart is not a dropped link
+            if self.openocd is not None:
+                self.link_seen = len(self.openocd.output)   # RTT failing across a restart is not a dropped link
 
     def flash(self, elf=None):
         """
@@ -1418,6 +1473,9 @@ class Session:
             self.fail(f"{self.elf} does not exist")
             return
         version, vcs = elf_version(self.elf)
+        if self.openocd is None:
+            self.flash_esp(version, vcs)
+            return
         layout = self.board.get("layout")
         if layout is not None:
             # The block's version is taken when CMake configures, the version string at every build: a build
@@ -1458,8 +1516,35 @@ class Session:
         else:
             self.log.write("rc", f"the unit runs {version} at {vcs}, {time.monotonic() - started:.1f} s after the start")
 
+    def flash_esp(self, version, vcs):
+        """
+        An ESP32 board's full install (ADR-007, gate 2), through esptool on the chip's own USB: the whole flash erased,
+        then the build's flash_args (its bootloader, partition table, the slots' data and the image in the first
+        slot), each verified; then the unit's console asked until it runs the build's version.
+        """
+        started = time.monotonic()
+        written, verified = self.serial.write_flash(self.elf.parent, self.board["chip"])
+        if verified != written or written == 0:
+            self.fail(f"esptool verified {verified} of the {written} images the build's flash_args names")
+            return
+        self.log.write("rc", f"flashed and verified in {time.monotonic() - started:.1f} s")
+        reply = self.wait_for_console()
+        if reply is None:
+            return
+        if f"ver={version} " not in reply or f"vcs={vcs} " not in reply:
+            self.fail(f"the unit does not run the build: expected ver={version} vcs={vcs}, got: {reply}")
+        else:
+            self.log.write("rc", f"the unit runs {version} at {vcs}, {time.monotonic() - started:.1f} s after the start")
+
     def reset(self):
         """Reset the whole chip by its watchdog, through the probe, and wait for the console."""
+        if self.serial is not None:
+            # An ESP32's: through its USB, as esptool resets it
+            self.serial.hard_reset()
+            self.last_up = None
+            time.sleep(1.0)
+            self.wait_for_console()
+            return
         if self.board["reset"] is None:
             self.fail("reset is not worked out for this board")
             return
@@ -1474,6 +1559,8 @@ class Session:
         registers a watchdog restart keeps and a power cut clears set to zero, then the whole chip restarted by its
         watchdog. Not emulated: a flash erase or program cut half-way, since the flash chip keeps its power.
         """
+        if self.needs_probe("a power cut"):
+            return
         for core in self.board["cores"]:
             self.openocd.cmd(f"targets {core}")
             self.openocd.cmd("halt")
@@ -3397,6 +3484,8 @@ class Session:
         Returns:
             For each trickler, the share of samples in which the pin was driven high.
         """
+        if self.needs_probe("sampling the STEP pins"):
+            return {}
         activity = {}
         for motor, address in self.board["step_status"].items():
             values = self.openocd.sample_word(address, STEP_SAMPLES)
@@ -3733,6 +3822,8 @@ class Session:
             assert_elf: the ELF built with RC_TEST_FAULT=1.
             hardfault_elf: the ELF built with RC_TEST_FAULT=2.
         """
+        if self.needs_probe("pulses"):
+            return
         if self.board["step_status"] is None:
             self.fail("the step pins are not worked out for this board")
             return
@@ -3850,6 +3941,8 @@ class Session:
             expect: "confirmed", "back" or "refused".
             corrupt: change one byte in the middle of the image before writing it.
         """
+        if self.needs_probe("a slot trial"):
+            return
         if self.board.get("layout") is None:
             self.fail("slot_trial: this board has no slots")
             return
@@ -4464,8 +4557,9 @@ class Session:
         Returns:
             The exit code: 0 for PASS, 1 for FAIL.
         """
-        for core in self.openocd.halted_cores(self.elf):
-            self.fail(f"core not running: {core}")
+        if self.openocd is not None:
+            for core in self.openocd.halted_cores(self.elf):
+                self.fail(f"core not running: {core}")
         # Nothing this session turned is left turning, however it ended: the firmware does not stop a motor the console
         # turned (refused while a mode runs: the mode's own)
         for tube in ("coarse", "fine"):
@@ -4473,8 +4567,12 @@ class Session:
         if self.link_drops:
             self.log.write("rc", f"the probe's link dropped {self.link_drops} times and RTT was started again; "
                                  "reported, not judged")
+        if self.serial is not None and self.serial.drops:
+            self.log.write("rc", f"the console's port went away {self.serial.drops} times and came back (the chip "
+                                 "restarting); reported, not judged")
         self.console.close()
-        self.openocd.close()
+        if self.openocd is not None:
+            self.openocd.close()
         if self.failures:
             verdict = "VERDICT FAIL " + "; ".join(self.failures)
         else:
@@ -4486,8 +4584,11 @@ class Session:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Drive a unit through a debug probe (ADR-001).")
+    parser = argparse.ArgumentParser(description="Drive a unit through a debug probe (ADR-001), or an ESP32 board "
+                                                 "through its own USB (ADR-007).")
     parser.add_argument("--board", choices=sorted(BOARDS), default="pico_w")
+    parser.add_argument("--mac", help="an ESP32 board's unit, by its chip's MAC: its USB port's serial number "
+                                      "(default: OT_ESP32_MAC). Never a port's name: another ESP32 may be on the PC")
     parser.add_argument("--elf", help="the ELF on the unit (default: the board's build)")
     parser.add_argument("--pin", help="the PIN on the unit's Wi-Fi page, sent with every request over the network, "
                                        "for a unit whose web PIN is on (ADR-016, gate 3); the bench's units have it off")
