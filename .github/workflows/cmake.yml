@@ -140,3 +140,62 @@ jobs:
         printf '\nSHA-256:\n\n```\n%s\n```\n' "$(cat release/SHA256SUMS)" >> body.md
         gh release create "$TAG" release/OpenTrickler-* release/manifest.json release/SHA256SUMS \
           --draft --prerelease --verify-tag --title "OpenTrickler $TAG" --notes-file body.md
+
+  # ESP-IDF's tag as toolchain.env names it once (ADR-007), for the ESP32's container below
+  esp_idf:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v7
+    - id: read
+      run: echo "tag=$(sed -n 's/^ESP_IDF=//p' toolchain.env)" >> "$GITHUB_OUTPUT"
+
+  # The ESP32-S3-Pico's image (ADR-007, gate 2), on every build: built in Espressif's container of the tag
+  # toolchain.env names, the ESP-IDF a PC builds with (configure_idf.ps1, build_esp32s3_pico.ps1). Then every stored
+  # record laid out by ESP-IDF's compiler as the Pico's lays it (tests/release_records.py, the Pico W's image from the
+  # build job above): a controller board's EEPROM reads the same whichever chip is in its socket
+  esp32s3_pico:
+    needs: [esp_idf, build]
+    runs-on: ubuntu-latest
+    container: espressif/idf:${{ needs.esp_idf.outputs.tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0          # the version comes from git describe, which needs the history and tags
+        submodules: recursive
+
+    - name: Build the ESP32-S3-Pico's image
+      run: |
+        # The checkout belongs to another user in the container: without this git refuses it and the version is lost
+        git config --global --add safe.directory '*'
+        . "$IDF_PATH/export.sh"
+        idf.py -B build_esp32s3 build
+
+    - name: The Pico W's image, from the build job
+      uses: actions/download-artifact@v7
+      with:
+        name: pico_w_package
+        path: pico_w_package
+
+    - name: Stored records laid out alike on both chips
+      run: |
+        . "$IDF_PATH/export.sh"
+        python3 -m pip install --quiet pyelftools==0.33
+        python3 tests/release_records.py --elf pico_w_package/build_release/pico_w/app.elf --elf build_esp32s3/app.elf
+
+    - name: Archive the ESP32-S3-Pico build
+      uses: actions/upload-artifact@v7
+      with:
+        name: esp32s3_pico_package
+        path: |
+          build_esp32s3/app.bin
+          build_esp32s3/app.elf
+          build_esp32s3/app.map
+          build_esp32s3/flash_args
+          build_esp32s3/ota_data_initial.bin
+          build_esp32s3/bootloader/bootloader.bin
+          build_esp32s3/partition_table/partition-table.bin

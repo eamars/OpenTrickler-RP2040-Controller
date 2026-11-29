@@ -98,3 +98,73 @@ Then GPIO33 to 37 are taken as plain pins, SDA is toggled with SCL held low (no 
 - **T3:** the unit's console found by the chip's MAC, its USB serial number.
 
 The module is left running the pin test: the drivers' EN held high, STEP low, every other pin an input with no pull.
+
+## Gate 2: the tree built by ESP-IDF, to the console
+
+Approved 2026-11-29 ("Approve gate 2"). Built the same day on the branch `adr007_gate2`, from `adr007_gate1`.
+
+### The owner's pick, on the way
+
+**ESP-IDF v6.1 kept, with mbedTLS 4.1** (asked before any code, as it changed the approved version's cost): v6.1 carries mbedTLS 4.1, the Pico SDK 3.6.6, and mbedTLS 4 made private the calls our three users make (SHA-256, CTR-DRBG, entropy). v5.5.2, also installed, carries 3.6.5. The owner: "v6.1, as approved". So each of the three keeps its 3.6 lines as they were and has a 4.x branch through PSA (`#if MBEDTLS_VERSION_MAJOR < 4`), to go when the Pico SDK's mbedTLS is 4 too: the update's download check (`update.c`), the unit's id (`unit_id.c`) and the TLS client's random numbers (`https_client.c`).
+
+### What was built
+
+**One tree, two builds** (B1):
+- The root `CMakeLists.txt` hands an `idf.py` run (`ESP_PLATFORM`) to `cmake/ot_idf_project.cmake`, then calls `project()` itself: ESP-IDF takes the project's folder from the file that calls it.
+- **ESP-IDF reads a component's build file twice**, the first time in a script of its own (`tools/cmake/scripts/component_get_requirements.cmake`), where only its own calls exist. So each module of the board's list is a component through a wrapper the project writes into the build folder: it defines `ot_module` (`cmake/ot_module_idf.cmake`) and includes the module's own build file. `ot_module` is a macro there, so the first pass's `idf_component_register` returns from the module's file as it would from a component's own.
+- The macro passes the five arguments on, the module's paths made absolute; it takes our own names out of the requirements (`version`, `features`, `board`) and links them as targets; every module is linked whole (`WHOLE_ARCHIVE`); FreeRTOS's headers are given by their bare names to a module that requires `freertos` (ESP-IDF gives them as `freertos/<name>.h`; the Pico's 98 includes stay as they are); our code is at `-O0`, as on the Pico, its warnings not made errors.
+- **The modules' build files are as they were**, but for three that name their own target after the call (`target_sources`, `target_include_directories`): they say `${OT_MODULE_TARGET}`, which each branch of `ot_module` sets.
+- LVGL is ours, as `base.cmake` builds it for the Pico (its sources, the view's `lv_conf.h`, `-Os`), through a wrapper too.
+- The test builds' switches moved from the root `CMakeLists.txt` into `cmake/ot_test_builds.cmake`, and the base build's module list from `base.cmake` into `boards/common/base_modules.cmake`: both builds read them. `ot_board_resolve` hands back the features' definitions, which ESP-IDF gives every component.
+
+**`src/boards/esp32s3_pico`:**
+- the base build with `platform/esp32s3` in place of `platform/rp2`;
+- its pin map, the Pico's names on the S3's pins (ADR-007's table, checked in gate 1);
+- its `sdkconfig.defaults`: quad PSRAM, its size found at start; the console on the S3's own USB; 240 MHz, the flash on QIO; FreeRTOS at 1000 Hz with the stack canary and the tasks' table, as the Pico's `FreeRTOSConfig.h` has them; lwIP's counts on; no Bluetooth;
+- its partition table: two slots of 4 MB at 0x20000 and 0x420000 (M4), `nvs`, `otadata` and `phy_init` before them; the image's header says 16 MB, the table's need.
+
+**`src/platform/esp32s3`:**
+- the system (`chip.h`): ESP-IDF's timer and restart; random numbers; the console on the S3's own USB through ESP-IDF's driver;
+- **the chip's id is the flash's 64-bit unique id**, as the RP chips' is, not the MAC: the S3 sends its MAC on the air as its hotspot's address, and the hotspot's key is made from this id (`unit_id.c`);
+- the RTOS's port: a task's stack in bytes as given, one `portMUX` for every critical section, and the scheduler's start, where the start-up's task ends (`rtos_scheduler_start`);
+- every other interface answers as a part that is not there, said once at the start with the gate that brings it (`absent_esp32s3.c`);
+- `components/esp_driver_usb_serial_jtag`: ESP-IDF v6.1's own component with the one change the Open Weapon Mount Computer found (its README).
+
+**Shared code, the least ESP-IDF needs** (P5), each a file the Pico builds:
+- `app.c` starts the scheduler through `rtos_scheduler_start()` (`rtos_port.h`): ESP-IDF's runs before `app_main`, and calling `vTaskStartScheduler` again would break it;
+- `system_board_name()` returns the board's folder's name, given by its build (`OT_BOARD_NAME`); it read the Pico SDK's chip before (ADR-006's review);
+- lwIP's heap and pool counts behind the platform (`chip_net_pool`, `chip_net.h`): `net` and `GET /api/v1/debug` read them there, and say "uncounted" (`null` in the API) where the chip's lwIP does not count them, never a zero. ESP-IDF's lwIP takes its memory from the system heap and has neither count;
+- `motors.h`'s three `uint` (a name the Pico SDK's headers give) are `unsigned int`, the same type;
+- the HTTP server's guard on `errno` holds only for a lwIP with an `errno` of its own (`LWIP_PROVIDE_ERRNO`, the Pico's, seen on its compile line): ESP-IDF's sockets set newlib's;
+- the three mbedTLS users (above).
+
+**`tools/remote_control`:** `rc_run.py --board esp32s3_pico --mac <MAC>` (`esp_link.py`):
+- the console on the S3's own USB, found by its USB serial number, opened again when the chip restarts;
+- `flash` as a full install by esptool on the same port (the whole flash erased, the four images of the build's `flash_args` each verified, then the unit's version checked);
+- `reset` through its RTS. **Windows' `usbser.sys` sends the lines only when DTR is written too:** an RTS alone did not reset the chip (`up=12` after it), and with DTR written again, as esptool does it, it does (`up=0`);
+- ESP-IDF's panic, abort, assert, stack and watchdog lines are failures;
+- a command that needs the probe (`pulses`, `slot_trial`, a power cut, the STEP pins sampled) says so on it.
+
+**`tools/module_graph.py`:** a chip's side of the platform may require its own SDK's components; no file outside `platform/` and `boards/` includes ESP-IDF's own headers (`esp_*.h`, `driver/`, `hal/`, `soc/`, `rom/`, `freertos/`, `sdkconfig.h`).
+
+**The toolchain** (B2): `ESP_IDF=v6.1` in `toolchain.env`; `configure_idf.ps1` finds that version where Espressif's installer put it (`-ToolsPath`, `IDF_TOOLS_PATH`, ESP-IDF's and its installer's default folders), with its own Python environment, and stops saying where it looked when it finds none; `build_esp32s3_pico.ps1` configures afresh and builds; CI's job `esp32s3_pico` builds in Espressif's container of that tag and checks the stored records against the Pico W's image.
+
+### The proofs on the PC
+
+- **The image links:** `app.bin` 937,456 bytes, 22% of its 4 MB slot (the Pico W's is some 940 KB). With the network, TLS and mDNS still to come in gates 5 and 6, the slot keeps its room: the size held (M4). ESP-IDF's `-Wextra` prints 51 warnings on our code that the Pico's `-Wall` does not; warnings, not errors.
+- **E2: every stored record laid out byte for byte as the Pico's compiler lays it.** `tests/release_records.py --elf <Pico W> --elf <Pico 2 W> --elf <ESP32-S3>`: `VERDICT PASS`. All 26 records read from each image's DWARF, each field where it lay at v1.21 and v2.0.0, nothing in a floor's tail padding, and the three layouts the same.
+- **F2:** `tools/module_graph.py` `VERDICT PASS` with its rules for ESP-IDF.
+- **P4, on the PC:** both Pico images built at the base (`adr007_gate1`, main's firmware) and at the gate (`build_adr007/`), compared by `tools/symbols_compare.py`. What differs is what was meant and nothing else:
+  - the Pico 2 W: `remote_control_net` and `api_v1_json_pool` of another size, `chip_net_pool` and `rtos_scheduler_start` new;
+  - the Pico W: the same, and `api_v1_get_debug` of another size (on the RP2350 its size came out the same);
+  - `main`, `system_board_name`, the motors and the three mbedTLS users the same size on both.
+- `tests/host_test.py`, `tests/features_check.py --final`: `VERDICT PASS`.
+
+### On the board
+
+In the controller's socket, the owner's full set-up: this image drives no pin, every part but the system, the console and the RTOS answering as not there.
+
+- **The start runs through.** ESP-IDF's start (240 MHz, the PSRAM's 2,048 KB tested and added to the heap, the flash a Winbond), then ours: "Chip: ESP32-S3, flash 16384 KB, PSRAM 2048 KB, internal RAM free 326004 bytes" (M1); each part not there said once with its gate; and the firmware's own fail-early paths, as on a Pico missing the part: the EEPROM not answering (every module on its defaults, the chip left as it is), "the radio did not start: the unit goes on without the network", the step pulses and the drivers refused, the servo gate refused; then `@hello remote control ready`.
+- **The console answers.** `state`: `board=esp32s3_pico`, `id=894B406D` (from the flash's unique id), `weight=nan` (where the Pico W's float code gives `inf`), `drivers=absent,absent`. `stats`: 311,216 bytes of heap free, `eeprom_kb=0`. `net`: every count `uncounted`.
+- **`rc_run.py --board esp32s3_pico --mac D0:CF:13:51:18:A4`:** `flash` `VERDICT PASS` (51.9 s, most of it the whole flash's erase), `send "state" "stats tasks" "net"` `VERDICT PASS`, `reset` `VERDICT PASS` (`up=0` after it).
+- **The S3 takes more stack than the Pico for the same code** (Xtensa's register windows, at `-O0`). `stats tasks` with no part running: the motors' task 288 bytes left of 1,024, the servo gate's 208 of 1,024, the menu's 724 of 5,120 before it draws anything (the Pico's menu used 3,784 through `reach`). Nothing overflowed (the canary is on), but the stacks are the Pico's sizes, and gates 3 and 4 run the parts that use them. **For gate 3: each stack measured with its part running, and the S3's port given what that shows** (a measure, not a guess).

@@ -167,10 +167,16 @@ class SerialLink:
         """
         with self.lock:
             self.port.dtr = False
-            self.port.rts = True
+            self._set_rts(True)
             time.sleep(0.2)
-            self.port.rts = False
+            self._set_rts(False)
         self.log.write("rc", "the chip reset through its USB (RTS)")
+
+    def _set_rts(self, state):
+        # Windows' usbser.sys sends the lines' state only when DTR is written too, as esptool's own reset does it
+        # (esp_pylib's set_rts): an RTS alone never reached the chip (ADR-007, gate 2)
+        self.port.rts = state
+        self.port.dtr = self.port.dtr
 
     def write_flash(self, build, chip):
         """
