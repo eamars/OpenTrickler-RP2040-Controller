@@ -30,6 +30,11 @@ The ESP32-S3-Pico, in the controller's Pico socket, runs the same application: t
 
 **2026-11-29, the approval:** "Approve.", asked "Approve ADR-007's plan and its gate 1?". The plan as written, its proposals under "To settle" with it, and gate 1.
 
+**2026-11-29, during gate 2:**
+- ESP-IDF v6.1 kept though it carries mbedTLS 4.1 where the Pico SDK has 3.6.6: "v6.1, as approved".
+- "No. For ADR-017, no Pico until the final sign off of the plan. Before that, you shall make sure the Pico W/2W builds are binary identical, with exception of any bug you noticed, or update of dependencies. For dependency update, you shall provide your justification stating why and how. I'm leaning towards no update unless absolutely necessary." ("ADR-017" read as this ADR.) P4 is written so.
+- "you shall prioritize on ESP32 port, no worry about Pico builds (in fact, don't build for Pico until the end of the ADR-017). Bottleline: You will not spend any time or token on polishing the software, until you have the full functional ESP32 build. Code cleanup and other compliance work shall be left until the end of the ADR." Read here as: gates 3 to 6 make the ESP32 do everything a Pico does first; the Pico's comparison, the cleanup and the compliance work (warnings, budgets in CI, the stacks' tidying, the docs) go to gate 7.
+
 ## Why here
 
 It is the proof of ADR-006. A seam with one platform behind it is a guess. It comes after ADR-016 (the owner, 2026-11-28), which closed 2026-11-29; no ADR is open.
@@ -128,7 +133,7 @@ The owner's number each serves is in brackets. "Shown" says how; the gate that s
 - **P1. The flash and RAM as they are:** on the Pico W the bootloader and the slots at their offsets and sizes, on the Pico 2 W its partition table; the full installs; the FreeRTOS heap (112 KB and 144 KB), lwIP's 40,960 bytes, LVGL's 14 KB, every task's stack and priority, every module's optimisation.
 - **P2. The EEPROM's map as it is**, slot for slot (`eeprom.h`).
 - **P3. The release's Pico files and manifest keys as they are** (`pico_w_a`, `pico_w_b`, `pico2_w`, their full installs), and their build commands and scripts.
-- **P4. Shown at every gate:** both Pico images compared with main's by `tools/symbols_compare.py`, every function that changed named and meant. A gate that changes a file the Pico builds is proven on the Pico on the probe (`flash`, `menu_tour --compare`, `charge_cycle`, and that file's own proof); one that changes none shows the images the same but for the version. `module_graph.py`, `host_test.py` and `release_records.py` pass.
+- **P4. The Pico's images binary identical to main's** (the owner, 2026-11-29), but for a bug's fix, or a dependency's update given with why and how (the owner leans to none): compared byte for byte by `tools/image_compare.py` (every file of each build, the version's and the commit's text and the seal the only bytes that may differ), the release's five builds among them. **No Pico is built or run until the ADR's end:** the comparison then, and the Pico runs on the probe (`flash`, `menu_tour --compare`, `charge_cycle`) with the final sign-off. `module_graph.py`, `host_test.py` and `release_records.py` pass.
 - **P5. Shared code changed only where ESP-IDF needs it, and the least.** Three are known: the FreeRTOS includes' spelling, the board's name from the board's folder, lwIP's internal counts behind an interface. Each further one is written in progress.md with why.
 
 ### The EEPROM, the Pico's [5]
@@ -207,6 +212,14 @@ Each gate approved and built on its own, proven on the board before the next, an
 - The partition table and the memory found, printed at start (M1, M2, M4); the image's size against its slot.
 - `rc_run.py`'s ESP32 transport: `flash`, `send`, `reset`, `watch` (T2, T3).
 - Proof, on the board off the controller: the image starts, the console answers `state` and `stats`, each absent part said, no panic in a 10 minute `watch`; **`release_records.py` with both images' ELFs passes (E2)**; `module_graph.py` passes on both builds (F2); on the Pico on the probe, P4 (shared files change here).
+
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the whole tree links under ESP-IDF v6.1 (937 KB, 22% of its slot) and runs on the board, in the controller's socket (the image drives no pin), each part not built yet answering as absent and the firmware's own fail-early paths taking it; `rc_run.py --board esp32s3_pico` flashes, sends and resets it, and a 10-minute watch passes; every stored record is laid out as the Pico's compiler lays it (E2); both Pico images are binary identical to main's but for the commit's text and the seal (`tools/image_compare.py`). What differs from the plan:
+- **ESP-IDF v6.1 carries mbedTLS 4.1** (the Pico SDK 3.6.6): kept at the owner's word, the three mbedTLS users each with a 4.x branch beside their 3.6 lines;
+- **the modules' build files are as they were** but three, each naming its own target by a variable: a wrapper in the build folder makes each module a component, as ESP-IDF reads a component's file first in a script where `ot_module` is not;
+- **the chip's id is the flash's unique id**, not the MAC, which the S3 sends on the air;
+- **the ESP32's differences are its own:** the start-up's start of the scheduler wrapped by the linker on the ESP32 alone; lwIP's counts read as before where lwIP keeps them, "uncounted" where it keeps none;
+- **no Pico run** (the owner): the Pico images compared byte for byte in its place, the runs at the ADR's sign-off;
+- **the S3 takes more stack** than the Pico for the same code: measured with each part running in gates 3 and 4.
 
 ### Gate 3: the unit at rest: storage, the screen, the controls, the LEDs
 

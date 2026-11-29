@@ -103,7 +103,11 @@ The module is left running the pin test: the drivers' EN held high, STEP low, ev
 
 Approved 2026-11-29 ("Approve gate 2"). Built the same day on the branch `adr007_gate2`, from `adr007_gate1`.
 
-### The owner's pick, on the way
+### The owner's words, on the way
+
+**No Pico, and the Pico's images binary identical** (asked for the Pico run P4 planned): "No. For ADR-017, no Pico until the final sign off of the plan. Before that, you shall make sure the Pico W/2W builds are binary identical, with exception of any bug you noticed, or update of dependencies. For dependency update, you shall provide your justification stating why and how. I'm leaning towards no update unless absolutely necessary." ("ADR-017" read as ADR-007.)
+
+**The ESP32 first, compliance last:** "you shall prioritize on ESP32 port, no worry about Pico builds (in fact, don't build for Pico until the end of the ADR-017). Bottleline: You will not spend any time or token on polishing the software, until you have the full functional ESP32 build. Code cleanup and other compliance work shall be left until the end of the ADR." So from here: no Pico build until the ADR's end, where the Pico images are compared byte for byte with main's (`tools/image_compare.py`) and the Pico runs come with the final sign-off. The release's five builds from main's tree were made (`build_adr007/rel_base`) before this word came; the gate's were not.
 
 **ESP-IDF v6.1 kept, with mbedTLS 4.1** (asked before any code, as it changed the approved version's cost): v6.1 carries mbedTLS 4.1, the Pico SDK 3.6.6, and mbedTLS 4 made private the calls our three users make (SHA-256, CTR-DRBG, entropy). v5.5.2, also installed, carries 3.6.5. The owner: "v6.1, as approved". So each of the three keeps its 3.6 lines as they were and has a 4.x branch through PSA (`#if MBEDTLS_VERSION_MAJOR < 4`), to go when the Pico SDK's mbedTLS is 4 too: the update's download check (`update.c`), the unit's id (`unit_id.c`) and the TLS client's random numbers (`https_client.c`).
 
@@ -126,14 +130,13 @@ Approved 2026-11-29 ("Approve gate 2"). Built the same day on the branch `adr007
 **`src/platform/esp32s3`:**
 - the system (`chip.h`): ESP-IDF's timer and restart; random numbers; the console on the S3's own USB through ESP-IDF's driver;
 - **the chip's id is the flash's 64-bit unique id**, as the RP chips' is, not the MAC: the S3 sends its MAC on the air as its hotspot's address, and the hotspot's key is made from this id (`unit_id.c`);
-- the RTOS's port: a task's stack in bytes as given, one `portMUX` for every critical section, and the scheduler's start, where the start-up's task ends (`rtos_scheduler_start`);
+- the RTOS's port: a task's stack in bytes as given, one `portMUX` for every critical section; and the start-up's own start of the scheduler, which ESP-IDF has started before `app_main`: the linker wraps `vTaskStartScheduler`, ESP-IDF's own call going through and the start-up's ending its task, so `app.c` is as it was;
 - every other interface answers as a part that is not there, said once at the start with the gate that brings it (`absent_esp32s3.c`);
 - `components/esp_driver_usb_serial_jtag`: ESP-IDF v6.1's own component with the one change the Open Weapon Mount Computer found (its README).
 
-**Shared code, the least ESP-IDF needs** (P5), each a file the Pico builds:
-- `app.c` starts the scheduler through `rtos_scheduler_start()` (`rtos_port.h`): ESP-IDF's runs before `app_main`, and calling `vTaskStartScheduler` again would break it;
-- `system_board_name()` returns the board's folder's name, given by its build (`OT_BOARD_NAME`); it read the Pico SDK's chip before (ADR-006's review);
-- lwIP's heap and pool counts behind the platform (`chip_net_pool`, `chip_net.h`): `net` and `GET /api/v1/debug` read them there, and say "uncounted" (`null` in the API) where the chip's lwIP does not count them, never a zero. ESP-IDF's lwIP takes its memory from the system heap and has neither count;
+**Shared code, the least ESP-IDF needs** (P5), each a file the Pico builds, each giving the Pico the same instructions as before (no `__LINE__` reaches these files' code):
+- `system_board_name()` returns the board's folder's name, given by its build (`OT_BOARD_NAME`, the same string literal on a Pico); it read the Pico SDK's chip before (ADR-006's review);
+- `net` and `GET /api/v1/debug` read lwIP's counts as before where lwIP keeps them (`MEM_STATS`, `MEMP_STATS`: the Pico's), and say "uncounted" (`null` in the API) where it keeps none, never a zero: ESP-IDF's lwIP takes its memory from the system heap;
 - `motors.h`'s three `uint` (a name the Pico SDK's headers give) are `unsigned int`, the same type;
 - the HTTP server's guard on `errno` holds only for a lwIP with an `errno` of its own (`LWIP_PROVIDE_ERRNO`, the Pico's, seen on its compile line): ESP-IDF's sockets set newlib's;
 - the three mbedTLS users (above).
@@ -154,10 +157,7 @@ Approved 2026-11-29 ("Approve gate 2"). Built the same day on the branch `adr007
 - **The image links:** `app.bin` 937,456 bytes, 22% of its 4 MB slot (the Pico W's is some 940 KB). With the network, TLS and mDNS still to come in gates 5 and 6, the slot keeps its room: the size held (M4). ESP-IDF's `-Wextra` prints 51 warnings on our code that the Pico's `-Wall` does not; warnings, not errors.
 - **E2: every stored record laid out byte for byte as the Pico's compiler lays it.** `tests/release_records.py --elf <Pico W> --elf <Pico 2 W> --elf <ESP32-S3>`: `VERDICT PASS`. All 26 records read from each image's DWARF, each field where it lay at v1.21 and v2.0.0, nothing in a floor's tail padding, and the three layouts the same.
 - **F2:** `tools/module_graph.py` `VERDICT PASS` with its rules for ESP-IDF.
-- **P4, on the PC:** both Pico images built at the base (`adr007_gate1`, main's firmware) and at the gate (`build_adr007/`), compared by `tools/symbols_compare.py`. What differs is what was meant and nothing else:
-  - the Pico 2 W: `remote_control_net` and `api_v1_json_pool` of another size, `chip_net_pool` and `rtos_scheduler_start` new;
-  - the Pico W: the same, and `api_v1_get_debug` of another size (on the RP2350 its size came out the same);
-  - `main`, `system_board_name`, the motors and the three mbedTLS users the same size on both.
+- **P4: the Pico images binary identical to main's** (the owner's rule, below). Main's tree built from a local branch of empty commits (`adr007_cmp_base`), so both versions read `2.0.0-11`, and the gate's head, each board in `build_adr007/`, compared by `tools/image_compare.py`: `VERDICT PASS` on both. The Pico 2 W's `app.bin` (957,484 bytes) differs in 39 bytes, the Pico W's (971,964) in 40: the commit's 8 characters and the 32-byte SHA-256 seal, nothing else; the Pico W's bootloader and the Pico 2 W's partition table the same byte for byte. The gate's first build had changed both images (the scheduler's start through a new call, the net counts behind a new one): taken back for the wrap and the preprocessor branches above.
 - `tests/host_test.py`, `tests/features_check.py --final`: `VERDICT PASS`.
 
 ### On the board
