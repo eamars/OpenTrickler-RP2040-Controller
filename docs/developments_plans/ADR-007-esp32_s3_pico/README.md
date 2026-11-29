@@ -1,6 +1,6 @@
 # ADR-007: the same firmware on the ESP32-S3-Pico
 
-Status: **Open** 2026-11-29: approved by the owner as written, with its requirements, its seven gates and what was proposed under "To settle" (ESP-IDF v6.1, slots of 4 MB to be checked against the image in gate 2); gate 1 under way ([progress](progress.md)). Drafted 2026-11-13; its requirements and gates written 2026-11-29 with the owner's four answers of that day. The chip, its PSRAM and its flash were read on the board, read only (2026-11-29); the pins below are still Waveshare's page and drawing, not checked on the board.
+Status: **Open** 2026-11-29: approved by the owner as written, with its requirements, its seven gates and what was proposed under "To settle" (ESP-IDF v6.1, slots of 4 MB to be checked against the image in gate 2). **Gate 1 passed the same day** ([progress](progress.md)): every pin of the map works in the V2.1 controller's socket, GPIO33 to 37 among them. Drafted 2026-11-13; its requirements and gates written 2026-11-29 with the owner's four answers of that day.
 
 ## What we want
 
@@ -82,11 +82,12 @@ It is the proof of ADR-006. A seam with one platform behind it is a guess. It co
 | Reset button | GP12 | **37** | | LED PWM3 | GP28 | 9 |
 | Neopixel | GP13 | 38 | | (Pico's ADC_VREF pin) | pin 35 | 10 |
 
-- **GPIO33 to 37.** Waveshare's page says they are used by octal PSRAM. The fine motor's STEP and EN, the EEPROM and the reset button land on them. This module's PSRAM is the 2 MB quad kind, which uses other pins, and the drawing shows 33 to 37 as plain GPIO. Not confirmed. V3's S3R8 takes them (above).
-- **The Pico's pin 35** is ADC_VREF. On this board it is GPIO10. What the controller board connects there is not known.
+- **GPIO33 to 37.** Waveshare's page says they are used by octal PSRAM. The fine motor's STEP and EN, the EEPROM and the reset button land on them. **Free on this module** (gate 1): Waveshare's schematic takes them to the header only, and the board drove and pulled each with its quad PSRAM whole throughout. V3's S3R8 takes them (above).
+- **The Pico's pin 35** is ADC_VREF. On this board it is GPIO10. Not connected on V2.1 (its netlist; gate 1).
 - No strapping pin (0, 3, 45, 46) is on the header.
-- GPIO39 to 42 can serve as the chip's JTAG pins; the encoder and the display's CS sit on them. To be checked that they come up as plain pins.
-- **At reset**, the RP chips' pins come up with their pull-downs on, so a STEP pin does not float before the firmware sets it. The S3's do not all: what each motor pin does from power-on to the firmware's start is to be measured.
+- GPIO39 to 42 can serve as the chip's JTAG pins; the encoder and the display's CS sit on them. They come up as plain pins (gate 1).
+- **At reset**, the RP chips' pins come up with their pull-downs on, so a STEP pin does not float before the firmware sets it. **The S3's STEP and DIR float** from power-on until a firmware takes them, with nothing on the controller or the driver modules to hold them; the bench's driver modules hold EN high, so the drivers stay off meanwhile (gate 1).
+- **The power path:** USB's VBUS reaches VSYS through a Schottky diode on the module, so the controller's 5 V cannot back-feed the PC, as with a Pico (gate 1).
 
 **What ESP-IDF gives in place of the Pico SDK**
 - The owner's notes on issue #83: step pulses by the RMT peripheral (ESP-IDF's stepper example), the LEDs by RMT (`led_strip`).
@@ -197,6 +198,8 @@ Each gate approved and built on its own, proven on the board before the next, an
 - **Its end:** a table in progress.md, each pin passed or not. If 33 to 37 are not free, the work stops and the owner decides (a different module, or a changed controller board).
 - Requirements shown: F7 in part, M2's kind, T3.
 
+**Passed 2026-11-29** ([progress](progress.md)): five runs of the pin test (`tools/esp32s3_pin_check`) in the V2.1 controller's socket, each 27 of 27 pins as the netlist says and the PSRAM whole; GPIO33 to 37 free; the power path as a Pico's; the unit's console found by the chip's MAC. Two things for the later gates: the S3's STEP pins float until a firmware takes them (gate 4), and the S3's own USB goes away for 0.3 s at each restart (gate 2's tools).
+
 ### Gate 2: the tree built by ESP-IDF, to the console
 
 - `ot_module()`'s ESP-IDF branch, the project, ESP-IDF v6.1 in `toolchain.env`, CI (B1, B2, B5); the shared changes (P5).
@@ -213,6 +216,7 @@ Each gate approved and built on its own, proven on the board before the next, an
 ### Gate 4: the motors and the scale
 
 - The two serial ports (the scale, the TMC line), the step pulses, the fault's stop, the servos.
+- **The motor pins taken first at the start,** EN high and STEP low, as early as ESP-IDF allows (its bootloader's hook, if that is earliest): on the S3 they float until then (gate 1), where the RP chips' pull-downs hold them.
 - Proof: `tmc <coarse|fine> setup`, `scale_frames` with the A&D, `charge_cycle`, `charge_fault`, `pulses` in its ESP32 form (F6); the rates on a logic analyser against the Pico 2 W's (F5); the motor pins from power-on with this firmware (F7); the servos' widths measured.
 
 ### Gate 5: the network
