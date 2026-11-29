@@ -187,6 +187,7 @@ SOAK_SETTINGS_S = 60.0      # every settings path
 SOAK_MISS_SHARE = 0.01      # the most of the web reads that may miss
 SOAK_MISS_RUN = 2           # the most misses in a row on one poller
 SOAK_QUIET_S = 10.0         # after the browsers stop, the server's idle connections closed (5 s), heap_free read
+SOAK_TIME_WAIT_S = 150.0    # an ESP32's heap read again for this long: lwIP's TIME_WAIT is 2 min, its memory this heap's
 # --load (ADR-003, gate 2): what a tuning session asks of the unit while it charges
 SOAK_LOAD_ROWS = 600         # a throw's samples: 600 rows ...
 SOAK_LOAD_COLUMNS = 16       # ... of 16 numbers, pulled back to back
@@ -3052,6 +3053,7 @@ class Session:
         # within the stall limit of its send buffer staying full, and lwIP's heap is given back
         before = debug()
         net_before = self.send("net")
+        stats_before = self.send("stats") if "heap=uncounted" in (net_before or "") else None
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
         sock.settimeout(5)
@@ -3079,11 +3081,19 @@ class Session:
             self.fail("stream_check: a stream whose client stopped reading was not closed by the stall limit")
         time.sleep(2.0)
         net_after = self.send("net")
-        if net_before and net_after:
+        stats_after = self.send("stats") if "heap=uncounted" in (net_after or "") else None
+        if net_before and net_after and stats_after is None:
             used = [int(re.search(r"heap_used=(\d+)", line).group(1)) for line in (net_before, net_after)]
             self.log.write("rc", f"stream_check: lwIP's heap in use {used[0]} before, {used[1]} after")
             if used[1] > used[0] + 1024:
                 self.fail("stream_check: lwIP's heap was not given back after the stalled stream")
+        elif stats_before and stats_after:
+            # ESP-IDF's lwIP has no heap of its own: it takes its memory from the system's (ADR-007, gate 5)
+            free = [int(re.search(r"heap_free=(\d+)", line).group(1)) for line in (stats_before, stats_after)]
+            self.log.write("rc", f"stream_check: the system's heap free {free[0]} before, {free[1]} after (lwIP's "
+                                 f"memory is the system's here)")
+            if free[1] < free[0] - 1024:
+                self.fail("stream_check: the heap was not given back after the stalled stream")
 
         # The network changes: a unit that leaves its Wi-Fi, or restarts, sends no close; the client knows it by
         # hearing nothing past the state that comes again after 15 s quiet, and opens the stream again
@@ -3527,6 +3537,15 @@ class Session:
         # and SOAK_QUIET_S after they stop, when the server has closed its idle connections
         self.log.write("rc", f"soak: heap_free quiet before {quiet_start['heap_free']}, quiet after "
                              f"{quiet_end['heap_free']}, lowest of the run {min(free for _, free in heap)}")
+        if quiet_end["heap_free"] < quiet_start["heap_free"] and self.board.get("kind") == "esp":
+            # ESP-IDF's lwIP takes a closed connection's memory from this heap and gives it back after its TIME_WAIT,
+            # two minutes (on the RP chips lwIP has a heap of its own): read again until then (ADR-007, gate 5)
+            waited = time.monotonic()
+            while quiet_end["heap_free"] < quiet_start["heap_free"] and time.monotonic() - waited < SOAK_TIME_WAIT_S:
+                time.sleep(15)
+                quiet_end = self.stats() or quiet_end
+            self.log.write("rc", f"soak: heap_free {quiet_end['heap_free']} after lwIP's TIME_WAIT, "
+                                 f"{time.monotonic() - waited:.0f} s later")
         if quiet_end["heap_free"] < quiet_start["heap_free"]:
             self.fail(f"soak: heap_free quiet after the run {quiet_end['heap_free']}, lower than "
                       f"{quiet_start['heap_free']} before it: memory not given back")

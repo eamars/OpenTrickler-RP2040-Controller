@@ -12,13 +12,22 @@
  */
 #define RTOS_STACK_TIMES 2
 
+/*
+ * Every task of ours runs on core 1, ESP-IDF's radio, lwIP and timer tasks on core 0 (sdkconfig.defaults). ESP-IDF's
+ * run above every priority of ours (Wi-Fi 23, lwIP 18), where the Pico's lwIP runs below the motors': free to take
+ * either core, they held the motors' 1 ms feed off, and the step pulses ran dry 943 times in a soak with the web's
+ * load (ADR-007, gate 5). On core 1 the motors' task comes before everything else of ours, as on the Pico
+ */
+#define RTOS_TASK_CORE 1
+
 
 static portMUX_TYPE rtos_lock = portMUX_INITIALIZER_UNLOCKED;
 
 
 bool rtos_task_start(TaskFunction_t run, const char *name, uint32_t stack_bytes, void *arg, UBaseType_t priority,
                      TaskHandle_t *handle) {
-    return xTaskCreate(run, name, stack_bytes * RTOS_STACK_TIMES, arg, priority, handle) == pdPASS;
+    return xTaskCreatePinnedToCore(run, name, stack_bytes * RTOS_STACK_TIMES, arg, priority, handle, RTOS_TASK_CORE) ==
+           pdPASS;
 }
 
 

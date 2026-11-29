@@ -334,11 +334,15 @@ static void wireless_station_mdns(void) {
         return;
     }
     announced = true;
-    // The web interface at hostname.local, and found by its service _opentrickler._tcp.local too
-    static const chip_net_service_t services[] = {
-        {.instance = "rest_httpd", .type = "_http", .port = 80},
-        {.instance = "app_httpd", .type = "_opentrickler", .port = 80},
+    // The web interface at hostname.local, and found by its service _opentrickler._tcp.local too. Each service's
+    // instance is the unit's own name: a name every unit announced alike made the second unit on a network lose its
+    // probe, and lwIP's responder answers nothing after a lost probe, its host name neither (ADR-007, gate 5)
+    static chip_net_service_t services[] = {
+        {.instance = NULL, .type = "_http", .port = 80},
+        {.instance = NULL, .type = "_opentrickler", .port = 80},
     };
+    services[0].instance = host_name;
+    services[1].instance = host_name;
     // The API's version and the firmware's, so a client finds which unit runs what before it asks (ADR-003, gate 4)
     static char firmware[64];
     static const char *txt[] = {"path=/", "api=1", firmware};

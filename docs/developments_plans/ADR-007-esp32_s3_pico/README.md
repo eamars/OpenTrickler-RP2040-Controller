@@ -248,6 +248,13 @@ Each gate approved and built on its own, proven on the board before the next, an
 - Wi-Fi as a station and as the hotspot, the captive portal's DHCP and DNS, mDNS, the web on ESP-IDF's lwIP, `net`.
 - Proof: `api_check`, `stream_check`, `web_robust`, `settings_roundtrip`, `tuning_check`, `pin_check`; `soak 600 --load --stream --throws` (no late feed, the heap given back); the set-up's join from the hotspot; a phone on the hotspot with no internet (the owner); `web_test.py --record` compared (F3).
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the Wi-Fi, the hotspot with ESP-IDF's DHCP server and a DNS server of ours, lwIP's own mDNS responder (the Pico's, compiled from ESP-IDF's lwIP), the module's LED; ESP-IDF's lwIP set as the Pico's, IPv4 alone. Every check passes but `api_check`'s update actions (gate 6); `soak 600 --load --stream --throws` with no late feed and the heap given back; F3 the same index and schema as the Pico W's v2.0.0; the owner's phone on the hotspot (the captive portal, the set-up), and the unit on the owner's four-node mesh. What differs from the plan:
+- **a bug of both chips fixed, the Pico's images with it** (the owner's word): every unit announced its services by the same names, and the second unit on a network lost its mDNS; each now by the unit's own name;
+- **every task of ours on core 1**, ESP-IDF's radio and lwIP on core 0: free to take either core, they held the motors' feed off (943 late feeds in a soak);
+- **a join tries each access point of the name**, ESP-IDF's `failure_retry_cnt`;
+- **`charge_fault` here**, from gate 4: ADR-013's five runs as on the Pico;
+- **open:** two console replies lost in some 10,000 commands (T2).
+
 ### Gate 6: updates and recovery
 
 - `update_slots.h` on ESP-IDF's OTA calls, the image's board and version, the trial's watchdog and note, E6; the release's ESP32 files and manifest key; the full install.

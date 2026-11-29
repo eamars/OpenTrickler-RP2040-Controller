@@ -53,4 +53,9 @@
 #define SERVO0_PWM_PIN 7
 #define SERVO1_PWM_PIN 8
 
+// The module's own LED, a WS2812 on GPIO21 (Waveshare's schematic: through R19), sent by SPI3: in the Pico W's radio
+// LED's place (ADR-007, gate 5)
+#define MODULE_LED_PIN 21
+#define MODULE_LED_SPI 3
+
 #endif  // ESP32S3_PICO_CONFIG_H_

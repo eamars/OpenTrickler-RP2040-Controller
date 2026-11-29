@@ -37,5 +37,26 @@ CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 # lwIP's counts, for `net`, as the Pico's lwipopts.h has them
 CONFIG_LWIP_STATS=y
 
+# lwIP's TCP as the Pico's lwipopts.h has it (ADR-007, B3): segments of 1,460 bytes, a window of eight, a send buffer of
+# two (the web's measured size, ADR-003), twelve connections; sockets for the server's six slots, its listener, the
+# stream's cap, the update's fetch and the hotspot's DNS; SO_LINGER, which the server sets
+CONFIG_LWIP_TCP_MSS=1460
+CONFIG_LWIP_TCP_WND_DEFAULT=11680
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2920
+CONFIG_LWIP_MAX_ACTIVE_TCP=12
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_SO_LINGER=y
+# lwIP's task on core 0, with the radio's and ESP-IDF's timer: every task of ours runs on core 1
+# (src/platform/esp32s3/rtos_port_esp32s3.c)
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+# A client's data on each interface, for lwIP's mDNS responder (src/platform/esp32s3/CMakeLists.txt)
+CONFIG_LWIP_NUM_NETIF_CLIENT_DATA=1
+# IPv4 alone, as the Pico's lwIP has it. With IPv6 on and no IPv6 address on the station, lwIP's mDNS responder
+# counts a probe only once its IPv6 copy is sent too: it probed for ever and never answered (ADR-007, gate 5)
+CONFIG_LWIP_IPV6=n
+
+# The Wi-Fi's settings in RAM alone (ADR-007, E5): the EEPROM is the one store. NVS keeps only the radio's calibration
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+
 # No Bluetooth (ADR-007: not in this ADR)
 CONFIG_BT_ENABLED=n
