@@ -1,0 +1,59 @@
+# ADR-018: a charge that never falls behind its scale
+
+Status: **Draft**, written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"). Not approved; nothing built.
+
+## What we want
+
+- **A charge never holds the unit.** Whatever the powder, the web, the console, the Wi-Fi and the stop answer through a charge, on every board.
+- **A reading's work stays under the scale's interval,** so the charge's loop keeps pace with its scale and never stops yielding.
+- **A throw that cannot reach its target is told at its start,** not left creeping at the tubes' least speeds.
+
+## Owner's direction
+
+- 2026-11-30: "Yes, both", to the ESP32's part fixed in ADR-007's gate 7 (only the motors' task kept on core 1) and the charge's part "as its own ADR".
+- 2026-11-29 (ADR-007, gate 4): "Please don't use profile with 0 gain. It won't work."
+- 2026-11-28 (AGENTS.md): the auto-tuner is not touched and not studied; an agent may propose, with its justification, and builds nothing on it before the owner's word.
+- ADR-009: the charge controller in C is judged call for call against `tools/charge_sim/step2.py` (`tests/step2_sim.py`).
+
+## Why here
+
+After ADR-007, which found it: one ADR is open at a time. ADR-007's gate 7 already keeps the ESP32 from going silent, so what is left is the charge's own, on every board.
+
+## What we know
+
+Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`); read in the code at `622fd054`.
+
+- **The loop.** The charge's wait (`charge_mode.c`, `charge_mode_wait_for_complete`) paces itself by `vTaskDelayUntil(&wake, 1 ms)`: an iteration longer than its millisecond leaves the wake time behind, and the task blocks no more until it has caught up. It yields only to tasks of its own priority (6, the menu's) meanwhile.
+- **The work that grows.** On each reading the controller's `choose()` calls `fit()` when no weight a turn is carried: four rounds over every 10 ms parcel the fine tube has turned since the quiet (up to 2,048, 20 s), each placed among the readings by a binary search in doubles. Its cost grows with the throw's length.
+- **Who reaches it.** Only a powder never calibrated: a carried weight a turn (the powder's own, or a throw's of this charge) skips the fit. The setting refuses a weight a turn below 0.001; powders 4 to 7 come with 0 (`profile.c`'s defaults), and with every gain and speed 0.
+- **The cost:** a sane powder's first throw with no weight a turn (AR2209's gains on NewProfile4, live) took **81 ms** at its worst reading (mean 24 ms); a throw with a weight a turn carried, 8.5 ms at most. The simulated scale reads every 100 ms; the A&D some 20 times a second.
+- **A throw that cannot reach:** on NewProfile7 and on NewProfile4 as a fresh unit has it, the tubes still turned (the coarse at 0.49 rev/s falling with the error, the fine at 0.010): the throw was given gains and speeds by the charge's set-up with the auto-tuner on ("the tuner begins afresh from kp 0.0000"), not studied here. A tube at its least speed would take tens of minutes; the fit's cost had the loop behind within seconds.
+- **What it did.** On the ESP32 with every task of ours on core 1, the web, the console and the Wi-Fi task stopped and ESP-IDF's task watchdog reported IDLE1 starved every 5 s, until a restart. With only the motors' task on core 1 (ADR-007, gate 7) the web answered every read in 0.05 s at most through 170 s of it, and the charge was stopped from the console; the console's replies waited for the stop, and ESP-IDF's watchdog reported IDLE0 starved.
+- **The Picos, by reading:** the same loop and fit; FreeRTOS on both cores, no task pinned. The fit's cost there is not measured.
+
+## What we do (to settle)
+
+**Gate 1: measured first, on the three boards.** The worst reading's work of an uncalibrated powder's first throw (the set-up above, live, nothing stored) on the Pico W, the Pico 2 W and the ESP32, on the simulated scale and on the A&D; and the web read through it. What gate 2 must reach is set from this, not guessed.
+
+**Gate 2: a reading's work bounded.** Three ways, each judged on the units and by `tests/step2_sim.py`:
+- **a. The same answers, less work** (recommended first): the fit's per-parcel lag and time worked out once a round rather than in the search, and the search walked in order where the parcels' order allows. The controller's results unchanged, so `step2.py` and its studies stand.
+- **b. The fit less often:** every few readings, or no more once its value has settled. Its results change; `step2.py` changed alike and its studies looked at again.
+- **c. The loop gives way:** at least a tick's block each iteration, whatever it owes. Others then always get time; on its own it does not keep the charge up with its scale.
+
+**Gate 3: a throw that cannot reach, told at its start.** A charge refused, with its reason on the screen and in the API, when its powder cannot turn a tube as it is configured (every gain 0, or a top speed of 0); or a throw's longest time, past which it ends with a reason. Which one, and whether the tuner is meant to start from zero gains, is the owner's word.
+
+## How the unit shows it works
+
+- On each board: a charge on NewProfile4 as a fresh unit has it, told at its start (gate 3); an uncalibrated powder's first throw on the A&D with every reading's work under the scale's interval (`stats`, `charge_reading_us`), the web read through it with nothing missed.
+- `charge_cycle` and a soak with `--load`; `tests/step2_sim.py` passes.
+
+## Not in this ADR
+
+- The auto-tuner (AGENTS.md).
+- Where the ESP32 runs its tasks: ADR-007's gate 7.
+- The console's replies waiting through a charge that has fallen behind (seen on the ESP32): looked at again once gate 2 keeps the charge from falling behind.
+
+## To settle before approval
+
+- **Gate 2's way:** a first, measured; b only if a is not enough. c alongside, cheap.
+- **Gate 3's way:** refused at the start (recommended: the person is told why, nothing turns), or a throw's longest time. And whether a charge from zero gains is meant to be the tuner's to start.
