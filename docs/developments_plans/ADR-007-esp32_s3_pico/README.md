@@ -1,6 +1,6 @@
 # ADR-007: the same firmware on the ESP32-S3-Pico
 
-Status: **Draft** 2026-11-13; its requirements and gates written 2026-11-29 for approval, with the owner's four answers of that day. Not approved. The chip, its PSRAM and its flash were read on the board, read only (2026-11-29); the pins below are still Waveshare's page and drawing, not checked on the board.
+Status: **Open** 2026-11-29: approved by the owner as written, with its requirements, its seven gates and what was proposed under "To settle" (ESP-IDF v6.1, slots of 4 MB to be checked against the image in gate 2); gate 1 under way ([progress](progress.md)). Drafted 2026-11-13; its requirements and gates written 2026-11-29 with the owner's four answers of that day. The chip, its PSRAM and its flash were read on the board, read only (2026-11-29); the pins below are still Waveshare's page and drawing, not checked on the board.
 
 ## What we want
 
@@ -27,6 +27,8 @@ The ESP32-S3-Pico, in the controller's Pico socket, runs the same application: t
 - On "allocate the budget dynamically": "The future version will share the same hardware as OWMC." That is the Open Weapon Mount Computer's ESP32-S3R8, with 8 MB of octal PSRAM and 16 MB of flash (its firmware's `sdkconfig.defaults.esp32s3`: `CONFIG_SPIRAM_MODE_OCT`, `CONFIG_ESPTOOLPY_FLASHSIZE_16MB`; two slots of 4 MB in its `partitions.csv`), as V3 reuses it (V3's REQ-REUSE-001). Read here as M1 to M4 below: one firmware for this module's 2 MB of quad PSRAM and that hardware's 8 MB of octal, nothing assumed, the application's own sizes kept.
 - The bench: one controller board, the module swapped: the Pico 2 W and the ESP32 take turns in its socket, so the same EEPROM is read by both (E3).
 - V3: "V3 is still not made. The pin map can be changed if needed." So V3 is a later board, and its pins can still follow what the firmware needs: this ADR hands those needs on at its close (gate 7).
+
+**2026-11-29, the approval:** "Approve.", asked "Approve ADR-007's plan and its gate 1?". The plan as written, its proposals under "To settle" with it, and gate 1.
 
 ## Why here
 
