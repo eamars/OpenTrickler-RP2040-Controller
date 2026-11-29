@@ -13,12 +13,16 @@
 #define RTOS_STACK_TIMES 2
 
 /*
- * Every task of ours runs on core 1, ESP-IDF's radio, lwIP and timer tasks on core 0 (sdkconfig.defaults). ESP-IDF's
- * run above every priority of ours (Wi-Fi 23, lwIP 18), where the Pico's lwIP runs below the motors': free to take
- * either core, they held the motors' 1 ms feed off, and the step pulses ran dry 943 times in a soak with the web's
- * load (ADR-007, gate 5). On core 1 the motors' task comes before everything else of ours, as on the Pico
+ * The motors' task on core 1, alone of ours; every other task of ours on either core, as on the RP chips. ESP-IDF's
+ * radio, lwIP and timer tasks are on core 0 (sdkconfig.defaults) and run above every priority of ours (Wi-Fi 23, lwIP
+ * 18), where the Pico's lwIP runs below the motors': the motors' task free to take core 0 was held off its 1 ms feed,
+ * and the step pulses ran dry 943 times in a soak with the web's load (ADR-007, gate 5). On core 1 nothing of ESP-IDF's
+ * comes before it. The rest pinned to core 1 with it starved: a charge whose readings' work outgrew the scale's
+ * interval held the core at its priority, and the web, the console and the Wi-Fi task below it stopped until a restart
+ * (ADR-007, gate 7). Told by its priority, the highest of ours (motors.c's MOTOR_TASK_PRIORITY)
  */
-#define RTOS_TASK_CORE 1
+#define RTOS_PINNED_PRIORITY 10
+#define RTOS_PINNED_CORE 1
 
 
 static portMUX_TYPE rtos_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -26,8 +30,8 @@ static portMUX_TYPE rtos_lock = portMUX_INITIALIZER_UNLOCKED;
 
 bool rtos_task_start(TaskFunction_t run, const char *name, uint32_t stack_bytes, void *arg, UBaseType_t priority,
                      TaskHandle_t *handle) {
-    return xTaskCreatePinnedToCore(run, name, stack_bytes * RTOS_STACK_TIMES, arg, priority, handle, RTOS_TASK_CORE) ==
-           pdPASS;
+    BaseType_t core = priority >= RTOS_PINNED_PRIORITY ? RTOS_PINNED_CORE : tskNO_AFFINITY;
+    return xTaskCreatePinnedToCore(run, name, stack_bytes * RTOS_STACK_TIMES, arg, priority, handle, core) == pdPASS;
 }
 
 

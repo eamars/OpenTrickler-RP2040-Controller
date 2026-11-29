@@ -461,6 +461,12 @@ The owner, of the soak's hang: "Do this task here". Investigated, nothing built.
 
 **The decision is the owner's** (the charge is ADR-009's, judged call for call against `tools/charge_sim/step2.py`; the tuner is not to be touched): the ESP32's own part, its tasks on one core, is ADR-007's; the charge's, a reading's work bounded so the loop never falls behind its scale, and a throw on zero gains, is an ADR of its own.
 
+**The ESP32's part, fixed** (the owner, 2026-11-30, asked to fix it here and the charge's part as its own ADR: "Yes, both"). `rtos_port_esp32s3.c`: the motors' task alone on core 1, told by its priority, the highest of ours (10); every other task of ours on either core, as on the RP chips. ESP-IDF's tasks stay on core 0.
+- **The zero-gain charge again** (NewProfile4, live, 170 s, well past the 100 s at which it held the unit before): the web read every 2 s throughout, 100 of 100 answered, 0.02 s median, 0.05 s at most; the charge stopped from the console, the unit on its way with no restart. The job task now spun on core 0, where ESP-IDF's watchdog reported IDLE0 starved every 5 s while core 1 sat idle; the console's replies waited until the stop (a lock its `state` shares with the charge, not followed: ADR-018 bounds the work that holds it).
+- **`soak 600 --load --stream --throws`: `VERDICT PASS`**, Load 1 stored on AR2209,gr for it and put back after (the settings then as gate 5's copy). 23 charges, every throw +0.000; 0 of 4,572 web reads missed; every event and throw to every follower; **no late feed on either motor** (`underruns=0`), the motors' task kept on core 1 as gate 5 needs; the heap 112,792 bytes after lwIP's TIME_WAIT.
+- **What it costs:** the charge's 1 ms tick now runs where ESP-IDF's tasks may hold it: `charge_tick_us` at most 16,376 us in the soak, where it was 282 us with every task on core 1. The controller works on the time it is given, and every throw ended on its target; the motors' own feed is untouched.
+- **The charge's part** is drafted as ADR-018 (main, `b6b86231`): a reading's work bounded under the scale's interval, and a throw that cannot reach told at its start.
+
 ### What V3's pins must give the firmware
 
 Handed to V3's board (an ESP32-S3R8 on the controller; its pin map can still change, the owner), from what gates 1 to 6 met on the ESP32-S3-Pico. Each is what the firmware stands on; a board that gives it needs no change of code, only its own `src/boards/<board>/` (its pin map, its `sdkconfig.defaults`, its bootloader's hooks).
