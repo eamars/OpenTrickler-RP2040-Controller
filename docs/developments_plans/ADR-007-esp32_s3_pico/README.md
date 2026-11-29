@@ -226,6 +226,11 @@ Each gate approved and built on its own, proven on the board before the next, an
 - The I2C for the EEPROM, the SPI for the UC1701, the pins' edges for the knob and buttons, the LED strips and the board's LED. In the controller's socket.
 - Proof: the settings a Pico 2 W left read the same, field for field against its copy, and one changed on the ESP32 read back by the Pico 2 W (E3, first part); `menu_tour --compare tests/menu_baseline/pico2_w` (F4), `reach`, `knob`, `press`; ADR-017's storage faults (`RC_TEST_EEPROM_ABSENT`, `RECORD_DAMAGED`, `SAVE_CUT`); the LEDs by the owner's eye.
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the pins, the I2C, the SPI and the LED strips on ESP-IDF's drivers. The ESP32 reads the EEPROM the Pico 2 W left, 205 fields of 205 the same (`rc_run.py settings --console`, the unit having no network yet); every screen drawn as the Pico 2 W's, pixel for pixel, but for what gates 4 and 5 bring (the network's mark, the drivers' fault) and the data stored since its baseline; `reach` whole but the charge's screens; ADR-017's storage faults as on the Pico; the panel, the knob and the LEDs by the owner's eye and hand, the LEDs' signal the Pico's bit for bit. What differs from the plan:
+- **the board's LED goes to gate 5,** with the network's task, its one caller;
+- **the Pico 2 W reading back what the ESP32 changed** waits for the ADR's end (no Pico until then, the owner);
+- **each task's stack is twice the Pico's on the S3** until the ADR's end sizes each from what was measured (the menu used 4,488 bytes; the Pico's 5,120 would leave 632).
+
 ### Gate 4: the motors and the scale
 
 - The two serial ports (the scale, the TMC line), the step pulses, the fault's stop, the servos.
