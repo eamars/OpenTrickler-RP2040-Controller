@@ -388,4 +388,21 @@ Both are as between two Picos of one kind swapped today (E7). To tell the chips 
 ### For later
 
 - **U4, the person's way, the owner at the bench** (this gate's closing condition): BOOT held, RESET pressed, `full_install.bin` written at 0 by a person's tool (Espressif's web flasher in Chrome, on the S3's own USB), the flash erased; the unit starts on slot A. The manual's steps follow what the owner did (gate 7).
-- Gate 7: U2's Pico side (a Pico given the ESP32's image finds no image definition, so `not_an_image` by its code: run on a Pico); U3 (`build_release.py` making the ESP32's update image and full install under `esp32s3_pico`, and a Pico on 2.0.0 offered its own from such a manifest); `tcpip`'s stack sized with the others.
+- Gate 7: U2's Pico 2 W side (the ESP32's image fits its slot, and its reader finds no image definition: `not_an_image` by its code, to run when the Pico 2 W is on the network again); `tcpip`'s stack sized with the others.
+
+### U3: the release's ESP32 files, one release train
+
+The owner, the same evening, on how releases are made for several targets: "I don't want to keep it complicated". Asked to write one release train into U3 (every release carries every target, at one version, from one commit): "Yes, and proceed". Written into U3 on main (`1a371c58`), merged into this branch.
+
+**What was built:**
+- **`scripts/build_release.py`** makes every target's builds, the Pico's five as before and the ESP32's `esp32s3_pico` by ESP-IDF (its image, which is its update image too: any image an update installs is tried first, by ESP-IDF's rollback; and its full install), then the release folder. **Each image is checked to be of this commit:** its block version must be the commit's, or the release fails ("every image of a release is built from one commit"). The ESP32's image must name its board in its description, as the unit reads it (`esp_board`), as each Pico's is read on a word (`board_on_a_word`).
+  - `--only pico|esp32`: one family's builds alone, checked, no release folder; `--from-builds`: no build, the release from the builds already made. CI builds each family in a job of its own, with its own tools, and makes the release from both.
+  - On Windows the ESP32's build runs `configure_idf.ps1` in a shell of its own (`--idf-tools` its `-ToolsPath`), so the Pico's builds never run with ESP-IDF's CMake and Ninja; elsewhere `idf.py` from the path, or `IDF_PATH`'s `export.sh`. The tag's checks (its notes, its version) run before anything is built.
+- **`scripts/release_manifest.py`** reads an ESP32 image's block version from its description, and names each full install by its own file's kind (`.uf2` for a Pico's, `.bin` for the ESP32's), so the Pico's names are as they were.
+- **CI** (`cmake.yml`): the build job builds the Pico's five (`--only pico`), the ESP32's job its own (`--only esp32`, its records then read from `build_release/esp32s3_pico`), each handing its images on as one archive; a new last job, `release`, makes the release from both (`--from-builds`) and drafts it on a tag, the drafting and its permission moved there from the build job. The ESP32's job finds the Pico W's ELF in its artifact wherever the artifact kept it. **Not yet run on GitHub:** it runs at this ADR's PR.
+
+**On this PC and on the units:**
+- **The release whole:** seven files and `manifest.json` and `SHA256SUMS`, every image at 2.0.0-19: the Pico's keys and names as before (`pico2_w`, `pico_w_a`, `pico_w_b`; their full installs `.uf2`), the ESP32's beside them (`esp32s3_pico`, 1,465,696 and 1,596,768 bytes). Made again from the builds alone (`--from-builds`, CI's way): the manifest and the sums byte for byte the same. With an ESP32 image of another version (gate 6's 2.0.0-200) among the builds: refused, no folder made.
+- **U3, a unit on 2.0.0 offered its own:** the release served by the local OTA server (`--no-announce`, a folder with it alone, `logs/adr007/u3_ota/`), both units asked to check: the bench's Pico W, on the v2.0.0 beta, found 2.0.0-19 by its own key (`pico_w_b`), the ESP32 by its own (`esp32s3_pico`), from the same manifest. Nothing installed; both checked again with the server stopped, nothing found, as before.
+- **U2, the Pico W given the ESP32's image:** refused before a byte was taken, `413 too_large` (1.47 MB, past its slot); the job stopped, the unit on 2.0.0 as it was.
+- These were the ADR's first Pico builds (P4, at its end): built for the release, compared with main's at the close. No Pico image was run.

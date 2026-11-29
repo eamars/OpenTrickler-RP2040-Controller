@@ -266,7 +266,7 @@ Each gate approved and built on its own, proven on the board before the next, an
 - **`slot_trial` not run:** it is the probe's, and the ESP32 has none; `update` gives each of its outcomes;
 - **the power cut is the EN pin,** pulled by the module's CH343: the nearest the PC comes, read by the S3 as a power-on;
 - **E6 settled with the Pico's record as it is:** a note passes between the chips only on the same release, or by a module swapped during a trial's minute with the power off, as between two Picos today;
-- **U2's Pico side and U3 at the close** (gate 7): both need a Pico's build and run.
+- **U3 built after the owner's word on one release train** (U3, above): `build_release.py` makes every target's images and checks each is of the commit; CI builds the Pico's and the ESP32's in their own jobs and makes the one release in a job after both (not yet run on GitHub). The bench's Pico W on 2.0.0 and the ESP32 each offered its own image from the same manifest. U2: the Pico W refused the ESP32's image as too large for its slot; the Pico 2 W's refusal at the close.
 
 ### Gate 7: the close
 
