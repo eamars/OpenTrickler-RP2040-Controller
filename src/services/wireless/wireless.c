@@ -233,12 +233,10 @@ static wireless_auth_t wireless_auth_of(chip_net_security_t security) {
 void led_interface_task(void *p) {
     wireless_ctrl_t wireless_ctrl;
     uint32_t blink_interval_ms = 0;
-    bool prev_led_state = false;
-    bool led_state = prev_led_state;
+    bool led_state = false;     // what the LED should show
+    bool led_taken = false;     // what the queue last took: the LED shows it once the network task reads it
 
     while (true) {
-        prev_led_state = led_state;
-
         switch (wireless_config.current_wireless_state) {
             case WIRELESS_STATE_NOT_INITIALIZED:
             case WIRELESS_STATE_IDLE:
@@ -265,17 +263,15 @@ void led_interface_task(void *p) {
                 break;
         }
 
-        if (led_state != prev_led_state) {
-            if (led_state) {
-                wireless_ctrl = WIRELESS_CTRL_LED_ON;
+        // Sent until the queue takes it: the network task reads none while it joins or scans, and a command the full
+        // queue refused would leave the LED on the one before it
+        if (led_state != led_taken) {
+            wireless_ctrl = led_state ? WIRELESS_CTRL_LED_ON : WIRELESS_CTRL_LED_OFF;
+            if (xQueueSend(wireless_ctrl_queue, &wireless_ctrl, 0) == pdTRUE) {
+                led_taken = led_state;
             }
-            else {
-                wireless_ctrl = WIRELESS_CTRL_LED_OFF;
-            }
-            xQueueSend(wireless_ctrl_queue, &wireless_ctrl, 0);
         }
 
-        
         vTaskDelay(pdMS_TO_TICKS(blink_interval_ms > LED_INTERFACE_MINIMUM_POLL_PERIOD_MS
                                      ? blink_interval_ms : LED_INTERFACE_MINIMUM_POLL_PERIOD_MS));
     }
@@ -805,8 +801,12 @@ const char *wireless_setup_done(activity_by_t by, bool *hotspot_stays) {
     bool joined = hotspot && chip_net_joined();
     *hotspot_stays = hotspot && !joined;
     if (hotspot && joined) {
+        // Refused by a full queue, the hotspot stays, and the reply says so
         wireless_ctrl_t ctrl = WIRELESS_CTRL_SETUP_END;
-        xQueueSend(wireless_ctrl_queue, &ctrl, 0);
+        if (xQueueSend(wireless_ctrl_queue, &ctrl, 0) != pdTRUE) {
+            printf("Wi-Fi: the set-up's end not taken (the network task busy): the hotspot stays\n");
+            *hotspot_stays = true;
+        }
     }
     return NULL;
 }
