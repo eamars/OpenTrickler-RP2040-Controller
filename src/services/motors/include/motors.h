@@ -62,9 +62,9 @@ typedef struct {
     motor_persistent_config_t persistent_config;
 
     // Constants to be copied from the hardware configuration
-    uint dir_pin;
-    uint en_pin;
-    uint step_pin;
+    unsigned int dir_pin;
+    unsigned int en_pin;
+    unsigned int step_pin;
     uint8_t uart_addr;
 
     // Set at run time

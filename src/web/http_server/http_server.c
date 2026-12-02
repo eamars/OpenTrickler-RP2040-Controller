@@ -23,10 +23,11 @@
 
 #include "http_server.h"
 
-// lwIP is built with an errno of its own (LWIP_PROVIDE_ERRNO, set by the SDK's cyw43_arch_lwip): its sockets set the
-// int `errno` lwIP declares, not newlib's, which is a macro over __errno(). Read with newlib's, a send that would
-// block read as errno 0, and every page longer than the send buffer was cut off (ADR-003, gate 2)
-#if defined(errno)
+// On the Pico, lwIP is built with an errno of its own (LWIP_PROVIDE_ERRNO, set by the SDK's cyw43_arch_lwip): its
+// sockets set the int `errno` lwIP declares, not newlib's, which is a macro over __errno(). Read with newlib's, a send
+// that would block read as errno 0, and every page longer than the send buffer was cut off (ADR-003, gate 2).
+// ESP-IDF's lwIP provides none: its sockets set newlib's (ADR-007, gate 2)
+#if defined(LWIP_PROVIDE_ERRNO) && defined(errno)
 #error "newlib's errno is in scope here: lwIP's sockets set their own"
 #endif
 

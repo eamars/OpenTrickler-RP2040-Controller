@@ -2,7 +2,14 @@
 #include <stdio.h>
 #include <string.h>
 
+// mbedTLS 3.6 on the Pico SDK, 4.1 on ESP-IDF v6.1 (ADR-007, gate 2): 4 keeps its hashes and random numbers
+// behind PSA. The 3.6 lines are as they were, until the Pico SDK's mbedTLS is 4 too
+#include "mbedtls/build_info.h"
+#if MBEDTLS_VERSION_MAJOR < 4
 #include "mbedtls/sha256.h"
+#else
+#include "psa/crypto.h"
+#endif
 #include "chip.h"
 
 #include "unit_id.h"
@@ -21,7 +28,13 @@ static void unit_id_hash(const char *word, uint8_t digest[32]) {
     size_t word_len = strlen(word);
     memcpy(input, word, word_len);
     memcpy(input + word_len, chip, CHIP_ID_BYTES);
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_sha256(input, word_len + CHIP_ID_BYTES, digest, 0);
+#else
+    size_t digest_len = 0;
+    psa_crypto_init();
+    psa_hash_compute(PSA_ALG_SHA_256, input, word_len + CHIP_ID_BYTES, digest, 32, &digest_len);
+#endif
 }
 
 

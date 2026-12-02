@@ -2,8 +2,9 @@
 A release's files and its manifest (ADR-004): the folder CI drafts a release from, and rc_run.py update reads.
 
 Each file's name starts with the version, as the unit shows it (OpenTrickler-2.0.0-...): each board's full install
-(<board>_full_install.uf2, the first install by USB and the way back), each update image (<name>_update.bin, named
-as the unit names the image it takes: GET /api/v1/update, `takes`: pico2_w, pico_w_a, pico_w_b). Beside them, under the same names in every release so that
+(<board>_full_install.uf2 for a Pico, .bin for an ESP32: the first install by USB and the way back), each update image
+(<name>_update.bin, named as the unit names the image it takes: GET /api/v1/update, `takes`: pico2_w, pico_w_a,
+pico_w_b, esp32s3_pico). Beside them, under the same names in every release so that
 GitHub's releases/latest/download/ always leads to the latest's: manifest.json and SHA256SUMS. The offer (ADR-008,
 ADR-010) and, until then, rc_run.py update read the manifest; a unit finds its image by `takes`, not by a file's name.
 The release page's text is written by hand (docs/releases/).
@@ -20,6 +21,11 @@ from gen_version import block_text
 
 MANIFEST_VERSION = 1
 PICOBIN_BLOCK_START = 0xFFFFDED3
+# An ESP32 image's description of ours (src/platform/esp32s3/update_slots_esp32s3.c): after its header, its first
+# segment's and ESP-IDF's app description, its magic "OTD1", then its block version as one word
+ESP_IMAGE_MAGIC = 0xE9
+ESP_DESC_AT = 24 + 8 + 256
+ESP_DESC_MAGIC = b"OTD1"
 FILE_PREFIX = "OpenTrickler"
 
 
@@ -51,6 +57,12 @@ def block_version(data):
     Returns:
         The text, or None when the image has no version in a block.
     """
+    if data[:1] == bytes([ESP_IMAGE_MAGIC]):
+        # An ESP32's: its description of ours, as the unit reads it in the image's first 4 KB
+        if data[ESP_DESC_AT:ESP_DESC_AT + 4] != ESP_DESC_MAGIC:
+            return None
+        word = struct.unpack_from("<I", data, ESP_DESC_AT + 4)[0]
+        return block_text(word >> 16, word & 0xFFFF)
     first = next((at for at in range(0, min(len(data), 0x1000) - 3, 4)
                   if struct.unpack_from("<I", data, at)[0] == PICOBIN_BLOCK_START), None)
     if first is None:
@@ -111,7 +123,7 @@ def main():
     parser.add_argument("--url-base", help="where the release's files will be: each entry is given its address")
     parser.add_argument("--image", action="append", type=named_file, default=[], help="name=app.bin, an update image")
     parser.add_argument("--full-install", action="append", type=named_file, default=[],
-                        help="board=full_install.uf2")
+                        help="board=its full install (full_install.uf2, an ESP32's full_install.bin)")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"{FILE_PREFIX}-{args.version}-"
@@ -120,14 +132,15 @@ def main():
         images[name] = entry(path, args.out_dir, f"{prefix}{name}_update.bin", args.url_base)
         images[name]["block"] = block_version(path.read_bytes())
         if images[name]["block"] is None:
-            sys.exit(f"{path}: no version in its metadata block; an update image needs one")
+            sys.exit(f"{path}: no version in its metadata block or description; an update image needs one")
     manifest = {
         "manifest_version": MANIFEST_VERSION,
         "version": args.version,
         "note": args.note,
         "importance": args.importance,
         "images": images,
-        "full_installs": {board: entry(path, args.out_dir, f"{prefix}{board}_full_install.uf2", args.url_base)
+        "full_installs": {board: entry(path, args.out_dir, f"{prefix}{board}_full_install{path.suffix}",
+                                       args.url_base)
                           for board, path in args.full_install},
     }
     # LF on every system: so the sums check with sha256sum, and a PC makes the same files CI does

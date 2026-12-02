@@ -8,8 +8,8 @@
 
 #include "eeprom.h"
 #if RC_TEST_SAVE_CUT
-#include <task.h>
 #include "system_control.h"
+static bool config_save_cut_loading = false;    // a load runs: its own saves are not cut (load_config_layout)
 #endif
 
 
@@ -674,7 +674,13 @@ config_found_t load_config_layout(uint16_t addr, void * cfg, const void * defaul
         layout = &config_plain;
     }
     memcpy(cfg, default_cfg, size);     // usable whatever is found
+#if RC_TEST_SAVE_CUT
+    config_save_cut_loading = true;
+#endif
     config_found_t found = config_load(addr, cfg, default_cfg, size, layout);
+#if RC_TEST_SAVE_CUT
+    config_save_cut_loading = false;
+#endif
     config_found_set(addr, found);
     printf("Config: 0x%04x %s%s\n", addr, config_found_text(found),
            config_found_amiss(found) ? ": its defaults run, the chip left as it is" : "");
@@ -787,8 +793,9 @@ static bool save_config_locked(uint16_t addr, void * cfg, size_t size) {
     }
 #if RC_TEST_SAVE_CUT
     // A test build (ADR-017, gate 1): a person's save of the powders cut after three pages of its place, as a power cut
-    // would; the start's own save, which finishes it from the spare, runs before the scheduler and is not cut
-    if (is_ok && addr == EEPROM_PROFILE_DATA_BASE_ADDR && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+    // would; a load's own save, as the start's that finishes it from the spare, is not cut. Told by the load itself:
+    // ESP-IDF's start runs in a task, where the scheduler's state told nothing (ADR-007, gate 3)
+    if (is_ok && addr == EEPROM_PROFILE_DATA_BASE_ADDR && !config_save_cut_loading) {
         eeprom_write(addr, buf + sizeof(head), 3 * 64);
         printf("Config: a test build: the save of 0x%04x cut after three pages\n", addr);
         software_reboot();

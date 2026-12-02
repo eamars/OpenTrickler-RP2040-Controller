@@ -7,14 +7,17 @@ is to require only modules of its own layer or below. This prints what stands ag
 - each requirement that goes up, from a module to one in a layer above it;
 - each loop: modules that require each other, directly or through others;
 - each module that still requires the Pico SDK itself (rp2_sdk), which only platform/rp2 is to do;
-- each file outside platform/ and boards/ that includes the Pico SDK or the radio's driver. The build file alone does
-  not hold that: FreeRTOS's and lwIP's headers on the Pico carry the SDK's include paths with them, so a module that
-  names either could include the SDK and compile;
+- each file outside platform/ and boards/ that includes the Pico SDK or the radio's driver, or ESP-IDF's own headers
+  (ADR-007, gate 2). The build file alone does not hold that: FreeRTOS's and lwIP's headers on the Pico carry the
+  SDK's include paths with them, and ESP-IDF's components carry theirs, so a module that names either could include
+  the chip's SDK and compile;
 - each file outside app/ that reads a part's switch (FEATURE_<NAME>): the start-up's wiring is the one place that asks
   whether a part a build may leave out is in it, and hands it over or not (ADR-006, gate 9).
 
 Third-party names (freertos, lwip, mbedtls, lvgl, rp2_sdk) and the made ones (board, version, features) have no
-layer. A name the build fills (`${OT_FEATURES_CARRIED}`: the parts carried, which only app/ requires) is not read.
+layer. A chip's side of the platform (platform/rp2, platform/esp32s3) may also require its own SDK's components by
+their names (ESP-IDF's esp_timer, spi_flash...); any other module that names one is told it is not found. A name the
+build fills (`${OT_FEATURES_CARRIED}`: the parts carried, which only app/ requires) is not read.
 
 Usage:
     python tools/module_graph.py              the three lists, then the verdict
@@ -38,10 +41,13 @@ LAYERS = ("boards", "platform", "common", "drivers", "services", "console", "web
 NO_LAYER = {"freertos", "lwip", "mbedtls", "lvgl", "rp2_sdk", "board", "version", "features"}
 # The one module that is the Pico SDK's side of the platform
 SDK_SIDE = "rp2"
+# The chips' sides of the platform, which alone may require their own SDK's components by name (ADR-007, gate 2)
+CHIP_SIDES = ("rp2", "esp32s3")
 
 CALL = re.compile(r"ot_module\s*\((.*?)\)", re.S)
 # An include of the Pico SDK, its boot ROM's headers, the radio's driver or RTT, which the SDK's stdio brings
-SDK_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](pico/|pico\.h|hardware/|boot/|cyw43|SEGGER_RTT)', re.M)
+SDK_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](pico/|pico\.h|hardware/|boot/|cyw43|SEGGER_RTT'
+                         r'|esp_[a-z0-9_]+\.h|esp_private/|driver/|hal/|soc/|rom/|freertos/|sdkconfig\.h)', re.M)
 # Where the chip may be named: the platform's side of it, and the boards
 SDK_PLACES = ("platform", "boards")
 # A part's switch, and the one layer that reads it
@@ -139,7 +145,8 @@ def find_loops(modules):
 
 def find_sdk_includes():
     """
-    Find each file outside platform/ and boards/ that includes the Pico SDK or the radio's driver.
+    Find each file outside platform/ and boards/ that includes the Pico SDK or the radio's driver, or ESP-IDF's own
+    headers (FreeRTOS's by ESP-IDF's spelling, freertos/<name>.h, among them: on the Pico they are bare).
 
     Returns:
         A sorted list of the files' paths under src/.
@@ -186,8 +193,8 @@ def main():
 
     modules = read_modules()
     rank = {layer: at for at, layer in enumerate(LAYERS)}
-    unknown = sorted({required for _, public, private in modules.values() for required in public | private}
-                     - set(modules) - NO_LAYER)
+    unknown = sorted({required for name, (_, public, private) in modules.items() if name not in CHIP_SIDES
+                      for required in public | private} - set(modules) - NO_LAYER)
     upward = []
     for name, (layer, public, private) in sorted(modules.items(), key=lambda item: (-rank[item[1][0]], item[0])):
         for required in sorted((public | private) & set(modules)):
@@ -215,7 +222,7 @@ def main():
     print(f"{len(on_sdk)} modules besides platform/{SDK_SIDE} require the Pico SDK itself:")
     if on_sdk:
         print(f"{bullet}{' '.join(on_sdk)}")
-    print(f"{len(includes)} files outside platform/ and boards/ include the Pico SDK or the radio's driver:")
+    print(f"{len(includes)} files outside platform/ and boards/ include the Pico SDK, the radio's driver or ESP-IDF:")
     for path in includes:
         print(f"{bullet}{path}")
     print(f"{len(switches)} files outside app/ read a part's switch (FEATURE_<NAME>):")

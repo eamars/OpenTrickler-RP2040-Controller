@@ -21,7 +21,14 @@
 #include <task.h>
 #include <timers.h>
 
+// mbedTLS 3.6 on the Pico SDK, 4.1 on ESP-IDF v6.1 (ADR-007, gate 2): 4 keeps its hashes and random numbers
+// behind PSA. The 3.6 lines are as they were, until the Pico SDK's mbedTLS is 4 too
+#include "mbedtls/build_info.h"
+#if MBEDTLS_VERSION_MAJOR < 4
 #include "mbedtls/sha256.h"
+#else
+#include "psa/crypto.h"
+#endif
 
 #include "activity.h"
 #include "common.h"
@@ -816,7 +823,11 @@ typedef struct {
     activity_by_t stop_by;
     update_refusal_t refusal;
     char message[96];           // a refusal's line, kept for `last` until the next download
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_sha256_context sha;
+#else
+    psa_hash_operation_t sha;
+#endif
 } update_download_t;
 
 static update_download_t update_download;   // the job task's own
@@ -843,7 +854,11 @@ static bool update_download_begin(void *ctx, int status, long length) {
         return false;
     }
     download->begun = true;
+#if MBEDTLS_VERSION_MAJOR < 4
     return mbedtls_sha256_starts(&download->sha, 0) == 0;
+#else
+    return psa_hash_setup(&download->sha, PSA_ALG_SHA_256) == PSA_SUCCESS;
+#endif
 }
 
 
@@ -854,7 +869,11 @@ static bool update_download_piece(void *ctx, const uint8_t *data, size_t len) {
         download->stopped = true;
         return false;
     }
+#if MBEDTLS_VERSION_MAJOR < 4
     if (mbedtls_sha256_update(&download->sha, data, len) != 0) {
+#else
+    if (psa_hash_update(&download->sha, data, len) != PSA_SUCCESS) {
+#endif
         download->refusal = update_refuse("failed", "the image's SHA-256 could not be taken");
         return false;
     }
@@ -871,7 +890,12 @@ static bool update_download_piece(void *ctx, const uint8_t *data, size_t len) {
 // The download, then the install: the job is ready and installing, or ended with why
 static void update_download_run(activity_by_t by) {
     memset(&update_download, 0, sizeof(update_download));
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_sha256_init(&update_download.sha);
+#else
+    psa_crypto_init();
+    update_download.sha = psa_hash_operation_init();
+#endif
     activity_lock();
     update_downloading = true;
     activity_unlock();
@@ -890,10 +914,20 @@ static void update_download_run(activity_by_t by) {
         fetched = update_fetcher->get(update_download.image.url, &sink, fetch_error, sizeof(fetch_error), fetch_took,
                                       sizeof(fetch_took));
         uint8_t digest[UPDATE_HASH_BYTES];
+#if MBEDTLS_VERSION_MAJOR < 4
         sha_holds = fetched && mbedtls_sha256_finish(&update_download.sha, digest) == 0 &&
+#else
+        size_t digest_len = 0;
+        sha_holds = fetched &&
+                    psa_hash_finish(&update_download.sha, digest, sizeof(digest), &digest_len) == PSA_SUCCESS &&
+#endif
                     memcmp(digest, update_download.image.sha256, sizeof(digest)) == 0;
     }
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_sha256_free(&update_download.sha);
+#else
+    psa_hash_abort(&update_download.sha);
+#endif
 
     if (update_download.stopped || !fetched || !sha_holds) {
         update_refusal_t refusal = update_download.refusal;

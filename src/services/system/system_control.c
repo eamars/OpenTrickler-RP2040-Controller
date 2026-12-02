@@ -34,12 +34,10 @@ int software_reboot() {
 }
 
 
+// The board's name, its folder's (src/boards/<board>), given by its build (ADR-007, gate 2): it read the Pico SDK's
+// chip before, so another board's image would have called itself a Pico W's
 const char *system_board_name(void) {
-#if PICO_RP2350
-    return "pico2_w";
-#else
-    return "pico_w";
-#endif
+    return OT_BOARD_NAME;
 }
 
 

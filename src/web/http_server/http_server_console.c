@@ -13,6 +13,9 @@
 #include "remote_control.h"
 
 
+// Where lwIP counts its heap and pools (MEM_STATS, MEMP_STATS: the Pico's lwipopts.h). ESP-IDF's lwIP takes its
+// memory from the system heap and keeps neither count: there `net` says so (ADR-007, gate 2)
+#if MEM_STATS && MEMP_STATS
 // The pools `net` reports: those every web connection takes from
 static const struct {
     const char *name;
@@ -23,6 +26,7 @@ static const struct {
     {"pbuf", MEMP_PBUF},
     {"pbuf_pool", MEMP_PBUF_POOL},
 };
+#endif
 
 
 static bool remote_control_net(const char *args, char *reply, size_t reply_size, remote_control_write_fn write,
@@ -44,6 +48,7 @@ static bool remote_control_net(const char *args, char *reply, size_t reply_size,
     }
     // lwIP's heap and pools (ADR-003, gate 1): in use now, the most ever in use, the size, and the allocations
     // that failed. Read without lwIP's lock: counters, only read here
+#if MEM_STATS && MEMP_STATS
     size_t len = snprintf(reply, reply_size, "@ok net heap_used=%u heap_max=%u heap_size=%u heap_err=%lu",
                           (unsigned) lwip_stats.mem.used,
                           (unsigned) lwip_stats.mem.max,
@@ -61,6 +66,10 @@ static bool remote_control_net(const char *args, char *reply, size_t reply_size,
                         name, (unsigned) pool->avail,
                         name, (unsigned long) pool->err);
     }
+#else
+    size_t len = snprintf(reply, reply_size, "@ok net heap=uncounted tcp_pcb=uncounted tcp_seg=uncounted "
+                          "pbuf=uncounted pbuf_pool=uncounted");
+#endif
     // The event streams (ADR-008, gate 2): open now, opened and refused since the start
     http_server_stats_t server;
     http_server_get_stats(&server);

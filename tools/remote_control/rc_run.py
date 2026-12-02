@@ -43,6 +43,7 @@ import urllib.request
 import zlib
 from pathlib import Path
 
+import esp_link
 import unit_api
 
 
@@ -107,9 +108,16 @@ BOARDS = {
         # manager's, where the update's note lives (src/platform/rp2/update_slots_rp2350.c)
         "power_scratch": [0x400D800C, 0x401000B0],
     },
+    # The Waveshare ESP32-S3-Pico in the controller's socket (ADR-007): no probe. Its console and its flash through its
+    # own USB, the unit found by its chip's MAC (esp_link.py). A command that needs the probe says so on it
+    "esp32s3_pico": {
+        "kind": "esp", "chip": "esp32s3", "build": "build_esp32s3",
+    },
 }
 SECTOR_BYTES = 4096
 PICOBIN_BLOCK_START = 0xFFFFDED3     # boot/picobin.h: a metadata block's first word
+ESP_DESC_AT = 24 + 8 + 256          # an ESP32 image's description of ours: after its header, its first segment's and
+                                    # ESP-IDF's app description (update_slots_esp32s3.c)
 GPIO_STATUS_OUTTOPAD = 0x200
 STEP_SAMPLES = 200
 # A STEP pin is high half the time while its motor turns (ADR-012), and stays low, or high, when it does not
@@ -153,6 +161,7 @@ REACH_THROW_S = 60.0                # reach's simulated throw of 30 gr pours in 
 # in one document, which `settings` keeps and compares field by field; a GET changes nothing (api_v1.md). The
 # settings page reads a resource as its section is opened: the soak reads them so
 SETTINGS_EXPORT = "api/v1/settings"
+SETTINGS_API_ROOT = "/api/v1/"     # a resource's path in a copy, as the export names it
 SETTINGS_PAGE_PATHS = ["api/v1/settings/charge", "api/v1/settings/motors/coarse", "api/v1/settings/motors/fine",
                        "api/v1/settings/scale", "api/v1/settings/gate", "api/v1/settings/leds",
                        "api/v1/settings/display", "api/v1/settings/wifi", "api/v1/powder_profiles",
@@ -180,6 +189,7 @@ SOAK_SETTINGS_S = 60.0      # every settings path
 SOAK_MISS_SHARE = 0.01      # the most of the web reads that may miss
 SOAK_MISS_RUN = 2           # the most misses in a row on one poller
 SOAK_QUIET_S = 10.0         # after the browsers stop, the server's idle connections closed (5 s), heap_free read
+SOAK_TIME_WAIT_S = 150.0    # an ESP32's heap read again for this long: lwIP's TIME_WAIT is 2 min, its memory this heap's
 # --load (ADR-003, gate 2): what a tuning session asks of the unit while it charges
 SOAK_LOAD_ROWS = 600         # a throw's samples: 600 rows ...
 SOAK_LOAD_COLUMNS = 16       # ... of 16 numbers, pulled back to back
@@ -963,6 +973,11 @@ def block_version_of(data):
     Returns:
         "first.second", or None when the image has no version in a block.
     """
+    # An ESP32 board's image (ADR-007, gate 6): ESP-IDF's header, its app description, then ours with the block version
+    # (src/platform/esp32s3/update_slots_esp32s3.c)
+    if len(data) >= ESP_DESC_AT + 8 and data[0] == 0xE9 and data[ESP_DESC_AT:ESP_DESC_AT + 4] == b"OTD1":
+        version = struct.unpack_from("<I", data, ESP_DESC_AT + 4)[0]
+        return f"{version >> 16}.{version & 0xFFFF}"
     first = next((at for at in range(0, min(len(data), 0x1000) - 3, 4)
                   if struct.unpack_from("<I", data, at)[0] == PICOBIN_BLOCK_START), None)
     if first is None:
@@ -1193,10 +1208,34 @@ class Openocd:
         self.process.wait(timeout=10)
 
 
-class Console:
-    """The unit's console, through openocd's RTT server."""
+class RttLink:
+    """A Pico board's console bytes: openocd's RTT server, through the probe."""
 
-    def __init__(self, log, failures, recover_link=None):
+    def __init__(self):
+        self.sock = socket.create_connection(("127.0.0.1", RTT_PORT), timeout=10)
+        self.sock.settimeout(None)
+
+    def recv(self):
+        """Bytes from the console, waiting for some; b"" once the server closed."""
+        return self.sock.recv(4096)
+
+    def send(self, data):
+        self.sock.sendall(data)
+
+    def close(self):
+        self.sock.close()
+
+
+# A line that shows a fault: an assert or the RP chips' panic, and ESP-IDF's panic, abort, assert, stack and watchdog
+# lines (ADR-007, T2), which never come from a Pico
+CONSOLE_FAULTS = ("Guru Meditation Error", "abort() was called", "assert failed:", "Stack canary watchpoint",
+                  "***ERROR*** A stack overflow", "Task watchdog got triggered", "Interrupt wdt timeout")
+
+
+class Console:
+    """The unit's console, through a link: openocd's RTT server for a Pico, the chip's own USB for an ESP32."""
+
+    def __init__(self, log, failures, recover_link=None, link=None):
         """
         Connect to the RTT server and start reading lines.
 
@@ -1205,6 +1244,7 @@ class Console:
             failures: the run's list of failure reasons, appended to when a line shows one.
             recover_link: called when a reply is late; returns True when it found the probe's link lost and
                 started RTT again, so the reply can still come.
+            link: where the bytes come and go (RttLink by default; esp_link.SerialLink for an ESP32 board).
         """
         self.log = log
         self.failures = failures
@@ -1213,15 +1253,14 @@ class Console:
         self.tap_lines = []         # (host time, "@sf ..." line), from the scale tap
         self.charge_events = []     # (host time, "Charge: ..." line), the charge's pauses and ends
         self.lines = queue.Queue()
-        self.sock = socket.create_connection(("127.0.0.1", RTT_PORT), timeout=10)
-        self.sock.settimeout(None)
+        self.link = link if link is not None else RttLink()
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
         buffer = b""
         while True:
             try:
-                chunk = self.sock.recv(4096)
+                chunk = self.link.recv()
             except OSError:
                 return
             if not chunk:
@@ -1231,7 +1270,8 @@ class Console:
             for raw in complete:
                 line = raw.decode(errors="replace").rstrip("\r")
                 self.log.write("unit", line)
-                if ("assertion" in line.lower() or "PANIC" in line) and not self.expect_fault:
+                if ("assertion" in line.lower() or "PANIC" in line or any(fault in line for fault in CONSOLE_FAULTS)) \
+                        and not self.expect_fault:
                     self.failures.append(f"console: {line}")
                 if line.startswith("@sf "):
                     # A frame from the scale tap (ADR-013): kept apart, with when it was read, so the replies to
@@ -1264,7 +1304,7 @@ class Console:
         self.drain()
         self.data_lines = []    # the `@` lines the command sent before its reply (a snap's)
         self.log.write("rc", f"> {line}")
-        self.sock.sendall(line.encode() + b"\n")
+        self.link.send(line.encode() + b"\n")
         deadline = time.monotonic() + timeout
         recovered = False
         while True:
@@ -1285,7 +1325,7 @@ class Console:
                 self.data_lines.append(reply)
 
     def close(self):
-        self.sock.close()
+        self.link.close()
 
 
 class Session:
@@ -1293,6 +1333,7 @@ class Session:
 
     def __init__(self, args, name):
         self.board = BOARDS[args.board]
+        self.args_board = args.board
         self.elf = Path(args.elf) if args.elf else REPO / self.board["build"] / "app.elf"
         self.log = SessionLog(name)
         self.failures = []
@@ -1301,15 +1342,35 @@ class Session:
         threading.excepthook = self.thread_died
         self.last_up = None
         self.log.write("rc", f"board {args.board}, elf {self.elf}")
+        self.link_drops = 0
+        if self.board.get("kind") == "esp":
+            # An ESP32 board (ADR-007): no probe and no openocd; the console on the chip's own USB
+            self.openocd = None
+            self.link_seen = 0
+            self.serial = esp_link.SerialLink(args.mac or os.environ.get("OT_ESP32_MAC"), self.log)
+            self.console = Console(self.log, self.failures, None, link=self.serial)
+            return
+        self.serial = None
         self.openocd = Openocd(self.board, self.log)
         try:
             self.openocd.rtt_start(self.elf)
         except Exception:
             self.openocd.close()    # or it holds the probe and the Tcl port for the next session
             raise
-        self.link_drops = 0
         self.link_seen = len(self.openocd.output)   # openocd's lines already looked at for a dropped link
         self.console = Console(self.log, self.failures, self.recover_link)
+
+    def needs_probe(self, what):
+        """
+        A command that drives the chip through the probe, on a board with none (an ESP32's): failed, said why.
+
+        Returns:
+            True when there is no probe, and the command is not to go on.
+        """
+        if self.openocd is not None:
+            return False
+        self.fail(f"{what} needs the debug probe, which {self.args_board} has none of (ADR-007: not built for it yet)")
+        return True
 
     def recover_link(self):
         """
@@ -1391,17 +1452,20 @@ class Session:
         deadline = time.monotonic() + CONSOLE_TIMEOUT_S
         try:
             while time.monotonic() < deadline:
-                self.openocd.rtt_start(self.elf)
+                if self.openocd is not None:
+                    self.openocd.rtt_start(self.elf)
                 reply = self.console.command("state", timeout=1.0, recover=False)
                 if reply is not None:
                     self.check_up(reply)
                     return reply
             self.fail(f"the console did not answer within {CONSOLE_TIMEOUT_S:.0f} s of a restart")
-            for description in self.openocd.where_cores_are(self.elf):
-                self.log.write("rc", f"with no console: {description}")
+            if self.openocd is not None:
+                for description in self.openocd.where_cores_are(self.elf):
+                    self.log.write("rc", f"with no console: {description}")
             return None
         finally:
-            self.link_seen = len(self.openocd.output)   # RTT failing across a restart is not a dropped link
+            if self.openocd is not None:
+                self.link_seen = len(self.openocd.output)   # RTT failing across a restart is not a dropped link
 
     def flash(self, elf=None):
         """
@@ -1418,6 +1482,9 @@ class Session:
             self.fail(f"{self.elf} does not exist")
             return
         version, vcs = elf_version(self.elf)
+        if self.openocd is None:
+            self.flash_esp(version, vcs)
+            return
         layout = self.board.get("layout")
         if layout is not None:
             # The block's version is taken when CMake configures, the version string at every build: a build
@@ -1458,8 +1525,35 @@ class Session:
         else:
             self.log.write("rc", f"the unit runs {version} at {vcs}, {time.monotonic() - started:.1f} s after the start")
 
+    def flash_esp(self, version, vcs):
+        """
+        An ESP32 board's full install (ADR-007, gate 2), through esptool on the chip's own USB: the whole flash erased,
+        then the build's flash_args (its bootloader, partition table, the slots' data and the image in the first
+        slot), each verified; then the unit's console asked until it runs the build's version.
+        """
+        started = time.monotonic()
+        written, verified = self.serial.write_flash(self.elf.parent, self.board["chip"])
+        if verified != written or written == 0:
+            self.fail(f"esptool verified {verified} of the {written} images the build's flash_args names")
+            return
+        self.log.write("rc", f"flashed and verified in {time.monotonic() - started:.1f} s")
+        reply = self.wait_for_console()
+        if reply is None:
+            return
+        if f"ver={version} " not in reply or f"vcs={vcs} " not in reply:
+            self.fail(f"the unit does not run the build: expected ver={version} vcs={vcs}, got: {reply}")
+        else:
+            self.log.write("rc", f"the unit runs {version} at {vcs}, {time.monotonic() - started:.1f} s after the start")
+
     def reset(self):
         """Reset the whole chip by its watchdog, through the probe, and wait for the console."""
+        if self.serial is not None:
+            # An ESP32's: through its USB, as esptool resets it
+            self.serial.hard_reset()
+            self.last_up = None
+            time.sleep(1.0)
+            self.wait_for_console()
+            return
         if self.board["reset"] is None:
             self.fail("reset is not worked out for this board")
             return
@@ -1474,6 +1568,20 @@ class Session:
         registers a watchdog restart keeps and a power cut clears set to zero, then the whole chip restarted by its
         watchdog. Not emulated: a flash erase or program cut half-way, since the flash chip keeps its power.
         """
+        # An ESP32 board (ADR-007, gate 6): the chip's EN pulled low by its module's USB-UART bridge, which the S3
+        # reads as a power-on, as a power cut is read. Without a bridge, the reset of its own USB port's RTS: the USB
+        # Serial/JTAG's reset of the digital core, read as no power-on, so a trial it ends reads not_confirmed where
+        # a power cut reads power_cut; the way back is the bootloader's rollback either way
+        if self.board.get("kind") == "esp":
+            bridge = self.serial.enable_reset()
+            if bridge is None:
+                self.serial.hard_reset()
+            self.last_up = None
+            self.log.write("rc", f"power cut: the chip's EN pulled by its module's bridge ({bridge})" if bridge else
+                           "power cut: no bridge on the module's hub, the reset of its own USB's RTS (not a power-on)")
+            return
+        if self.needs_probe("a power cut"):
+            return
         for core in self.board["cores"]:
             self.openocd.cmd(f"targets {core}")
             self.openocd.cmd("halt")
@@ -1869,6 +1977,59 @@ class Session:
             self.log.write("rc", f"settings: the firmware differs, not judged: {before.get('firmware')} -> "
                                  f"{read.get('firmware')}")
         for difference in settings_differences(before["resources"], read["resources"]):
+            self.fail(f"settings: {difference}")
+
+    def settings_console(self, save_dir, compare_dir):
+        """
+        The stored settings read through the console (`setting`), for a unit with no network (ADR-007, gate 3), kept
+        as the web's copy is and compared with a copy of either kind. Each resource as the console gives it, a field
+        a line, its value as JSON writes it; a resource of many (`powder_profiles/{id}`) read from 0 up to the first
+        number it refuses. The web's copy has `saved` beside the fields, which the console does not give: not
+        compared. A setting live and not stored would read here as its live value, as it does on the web.
+
+        Args:
+            save_dir: where the copy goes (default: logs/rc/settings/<session>/).
+            compare_dir: an earlier copy, of the web or the console.
+        """
+        out_dir = Path(save_dir) if save_dir else LOG_DIR / "settings" / self.log.path.stem
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if self.send("setting") is None:
+            return
+        paths = [line.split(maxsplit=1)[1] for line in self.console.data_lines if line.startswith("@setting ")]
+        resources = {}
+        for path in paths:
+            ids = [None] if "{id}" not in path else range(64)
+            for number in ids:
+                name = path if number is None else path.replace("{id}", str(number))
+                reply = self.console.command(f"setting {name}")
+                if reply is None or reply.startswith("@err"):
+                    if number is None or number == 0:
+                        self.fail(f"settings: setting {name}: {reply}")
+                    break
+                fields = {}
+                for line in self.console.data_lines:
+                    if line.startswith("@setting ") and "=" in line:
+                        key, value = line[len("@setting "):].split("=", 1)
+                        fields[key] = json.loads(value)
+                resources[SETTINGS_API_ROOT + name] = fields
+        state = self.send("state") or ""
+        version = re.search(r" ver=(\S+)", state)
+        read = {"firmware": {"version": version.group(1) if version else None, "via": "console"},
+                "resources": resources}
+        (out_dir / "settings.json").write_text(json.dumps(read, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        self.log.write("rc", f"settings: {len(resources)} resources read through the console, kept in {out_dir}")
+
+        if compare_dir is None:
+            return
+        reference = Path(compare_dir) / "settings.json"
+        if not reference.exists():
+            self.fail(f"settings: {reference} does not exist")
+            return
+        before = json.loads(reference.read_text(encoding="utf-8"))
+        self.log.write("rc", f"settings: compared with {reference}, firmware {before.get('firmware')}")
+        old = {path: {key: value for key, value in fields.items() if key != "saved"}
+               for path, fields in before["resources"].items()}
+        for difference in settings_differences(old, resources):
             self.fail(f"settings: {difference}")
 
     def web_debug(self, host):
@@ -2911,6 +3072,7 @@ class Session:
         # within the stall limit of its send buffer staying full, and lwIP's heap is given back
         before = debug()
         net_before = self.send("net")
+        stats_before = self.send("stats") if "heap=uncounted" in (net_before or "") else None
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
         sock.settimeout(5)
@@ -2938,11 +3100,19 @@ class Session:
             self.fail("stream_check: a stream whose client stopped reading was not closed by the stall limit")
         time.sleep(2.0)
         net_after = self.send("net")
-        if net_before and net_after:
+        stats_after = self.send("stats") if "heap=uncounted" in (net_after or "") else None
+        if net_before and net_after and stats_after is None:
             used = [int(re.search(r"heap_used=(\d+)", line).group(1)) for line in (net_before, net_after)]
             self.log.write("rc", f"stream_check: lwIP's heap in use {used[0]} before, {used[1]} after")
             if used[1] > used[0] + 1024:
                 self.fail("stream_check: lwIP's heap was not given back after the stalled stream")
+        elif stats_before and stats_after:
+            # ESP-IDF's lwIP has no heap of its own: it takes its memory from the system's (ADR-007, gate 5)
+            free = [int(re.search(r"heap_free=(\d+)", line).group(1)) for line in (stats_before, stats_after)]
+            self.log.write("rc", f"stream_check: the system's heap free {free[0]} before, {free[1]} after (lwIP's "
+                                 f"memory is the system's here)")
+            if free[1] < free[0] - 1024:
+                self.fail("stream_check: the heap was not given back after the stalled stream")
 
         # The network changes: a unit that leaves its Wi-Fi, or restarts, sends no close; the client knows it by
         # hearing nothing past the state that comes again after 15 s quiet, and opens the stream again
@@ -3386,6 +3556,15 @@ class Session:
         # and SOAK_QUIET_S after they stop, when the server has closed its idle connections
         self.log.write("rc", f"soak: heap_free quiet before {quiet_start['heap_free']}, quiet after "
                              f"{quiet_end['heap_free']}, lowest of the run {min(free for _, free in heap)}")
+        if quiet_end["heap_free"] < quiet_start["heap_free"] and self.board.get("kind") == "esp":
+            # ESP-IDF's lwIP takes a closed connection's memory from this heap and gives it back after its TIME_WAIT,
+            # two minutes (on the RP chips lwIP has a heap of its own): read again until then (ADR-007, gate 5)
+            waited = time.monotonic()
+            while quiet_end["heap_free"] < quiet_start["heap_free"] and time.monotonic() - waited < SOAK_TIME_WAIT_S:
+                time.sleep(15)
+                quiet_end = self.stats() or quiet_end
+            self.log.write("rc", f"soak: heap_free {quiet_end['heap_free']} after lwIP's TIME_WAIT, "
+                                 f"{time.monotonic() - waited:.0f} s later")
         if quiet_end["heap_free"] < quiet_start["heap_free"]:
             self.fail(f"soak: heap_free quiet after the run {quiet_end['heap_free']}, lower than "
                       f"{quiet_start['heap_free']} before it: memory not given back")
@@ -3397,6 +3576,8 @@ class Session:
         Returns:
             For each trickler, the share of samples in which the pin was driven high.
         """
+        if self.needs_probe("sampling the STEP pins"):
+            return {}
         activity = {}
         for motor, address in self.board["step_status"].items():
             values = self.openocd.sample_word(address, STEP_SAMPLES)
@@ -3733,6 +3914,11 @@ class Session:
             assert_elf: the ELF built with RC_TEST_FAULT=1.
             hardfault_elf: the ELF built with RC_TEST_FAULT=2.
         """
+        if self.board.get("kind") == "esp":
+            self.pulses_esp(assert_elf, hardfault_elf)
+            return
+        if self.needs_probe("pulses"):
+            return
         if self.board["step_status"] is None:
             self.fail("the step pins are not worked out for this board")
             return
@@ -3808,6 +3994,93 @@ class Session:
 
         self.flash(normal_elf)
 
+    def pulses_esp(self, assert_elf, hardfault_elf):
+        """
+        `pulses` on an ESP32 board (ADR-007, gate 4), which has no probe to watch its pins: the chip's own step
+        counters. With the coarse trickler at 1 rev/s:
+        - a reset through the chip's RTS: no peripheral runs across it; the start after it finds the motor pins as
+          the bootloader's hook took them (EN high, STEP low);
+        - the assert and the hard-fault test builds (RC_TEST_FAULT=1 and 2, `build_esp32s3_fault1` and `2` unless
+          given): each prints from inside the panic its counters' steps in the 1 ms as the fault came and in the
+          50 ms after the motors' stop (fault_handler_esp32s3.c). A case passes on steps before and none after.
+        Ends on the normal build.
+        """
+        normal_elf = self.elf
+        builds = {"assert": (assert_elf, "build_esp32s3_fault1"), "hard fault": (hardfault_elf, "build_esp32s3_fault2")}
+
+        def coarse_made():
+            reply = self.console.command("motor")
+            match = re.search(r"coarse_made=(\d+)", reply or "")
+            return int(match.group(1)) if match else None
+
+        def start_coarse(case):
+            deadline = time.monotonic() + PULSES_MENU_WAIT_S
+            reply = self.console.command("motor coarse 1")
+            while reply is not None and "a mode is running" in reply and time.monotonic() < deadline:
+                time.sleep(0.2)
+                reply = self.console.command("motor coarse 1")
+            if reply is None or not reply.startswith("@ok"):
+                self.fail(f'{case}: "motor coarse 1": {reply}')
+                return False
+            time.sleep(1.5)     # the ramp
+            first = coarse_made()
+            time.sleep(0.2)
+            second = coarse_made()
+            if first is None or second is None or second <= first:
+                self.fail(f"{case}: the coarse trickler did not start pulsing ({first}, {second})")
+                return False
+            return True
+
+        # (a) a reset through the chip's RTS
+        if start_coarse("reset"):
+            logged = self.log.path.stat().st_size        # the start's lines, read from the log: a wait drains them
+            self.serial.hard_reset()
+            self.wait_for_console()
+            with self.log.path.open(encoding="utf-8", errors="replace") as log:
+                log.seek(logged)
+                seen = [line.split("unit    ", 1)[-1].rstrip("\n") for line in log if "unit    " in line]
+            pins = next((line for line in seen if line.startswith("Motor pins at the start:")), None)
+            self.log.write("rc", f"(a) reset: {pins or 'no line of the motor pins at the start'}")
+            if pins != "Motor pins at the start: coarse EN high STEP low, fine EN high STEP low":
+                self.fail(f"(a) reset: the motor pins at the start: {pins}")
+
+        # (b), (c): each test build faults 10 s after its start; its line is waited for 15 s from then
+        self.console.expect_fault = True
+        for case, (given, folder) in builds.items():
+            elf = Path(given)
+            if elf.parent.name.startswith(("build_w_", "build_2w_")):
+                elf = REPO / folder / "app.elf"
+            before = len(self.failures)
+            self.flash(elf)
+            if len(self.failures) > before:
+                self.console.command("motor coarse 0")
+                self.fail(f"pulses: {elf} did not flash: its case is not run")
+                continue
+            flashed = time.monotonic()
+            if not start_coarse(case):
+                continue
+            line = None
+            while line is None and time.monotonic() < flashed + 25:
+                try:
+                    got = self.console.lines.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if got.startswith("@pulses "):
+                    line = got
+            self.log.write("rc", f"({case}) {line or 'no @pulses line'}")
+            match = re.search(r"before_1ms=(-?\d+),(-?\d+) after_50ms=(-?\d+),(-?\d+) stop=(\d)", line or "")
+            if match is None:
+                self.fail(f"({case}) no @pulses line from the panic")
+            else:
+                ran, after_coarse, after_fine, stop = (int(match.group(1)), int(match.group(3)),
+                                                       int(match.group(4)), int(match.group(5)))
+                if stop != 1 or ran <= 0 or after_coarse != 0 or after_fine != 0:
+                    self.fail(f"({case}) the step pulses: {ran} steps as the fault came, then "
+                              f"{after_coarse} and {after_fine} after the stop (stop handed over: {stop})")
+            self.wait_for_console()
+        self.flash(normal_elf)
+        self.console.expect_fault = False
+
     def update_state(self, elf, wait_s):
         """
         The unit's slots, from the console's `update`, asked of the image `elf` names until it answers. An image's
@@ -3824,14 +4097,19 @@ class Session:
         """
         self.elf = Path(elf)
         deadline = time.monotonic() + wait_s
+        # An ESP32 board has no probe: its console is the chip's own USB, opened again by its link across a restart
+        probe = self.openocd is not None
         while time.monotonic() < deadline:
-            self.openocd.rtt_start(self.elf)
+            if probe:
+                self.openocd.rtt_start(self.elf)
             reply = self.console.command("update", timeout=1.0, recover=False)
             if reply is not None and reply.startswith("@ok update"):
                 self.last_up = None     # a restart was looked for: up= starts again
-                self.link_seen = len(self.openocd.output)
+                if probe:
+                    self.link_seen = len(self.openocd.output)
                 return dict(field.split("=", 1) for field in reply.split()[2:] if "=" in field)
-        self.link_seen = len(self.openocd.output)
+        if probe:
+            self.link_seen = len(self.openocd.output)
         return None
 
     def slot_trial(self, image_elf, expect, corrupt, reason=None, reset=None):
@@ -3850,6 +4128,8 @@ class Session:
             expect: "confirmed", "back" or "refused".
             corrupt: change one byte in the middle of the image before writing it.
         """
+        if self.needs_probe("a slot trial"):
+            return
         if self.board.get("layout") is None:
             self.fail("slot_trial: this board has no slots")
             return
@@ -4140,9 +4420,18 @@ class Session:
             with socket.create_connection((host, 80), timeout=UPDATE_UPLOAD_TIMEOUT_S) as sock:
                 sock.sendall(head + image[:len(image) // 2])
                 time.sleep(2.0)
-            time.sleep(2.0)
-            _, waiting = unit.request("GET", "update")
-            self.log.write("rc", f"update: half the image sent, the connection closed: {waiting}")
+            # What the PC had sent goes on arriving after the close, as fast as the unit writes it (the ESP32 took some
+            # 10 s for half its image): the job's time counts from the last of it, so wait until nothing more comes
+            closed, last_received = time.monotonic(), None
+            while True:
+                time.sleep(2.0)
+                _, waiting = unit.request("GET", "update")
+                if waiting["state"] != "receiving" or waiting["received"] == last_received or \
+                        time.monotonic() > closed + UPDATE_UPLOAD_TIMEOUT_S:
+                    break
+                last_received = waiting["received"]
+            self.log.write("rc", f"update: half the image sent, the connection closed "
+                                 f"{time.monotonic() - closed:.0f} s ago: {waiting}")
             if waiting["state"] != "receiving":
                 self.fail(f"update: after a cut-off upload the job should still be receiving: {waiting}")
             time.sleep(UPDATE_RECEIVING_IDLE_S + 3.0)
@@ -4220,6 +4509,9 @@ class Session:
             return
         installed = time.monotonic()
         self.last_up = None     # a restart asked for: up= starts again
+        # An image sent to fail its trial may say so as it fails (one built to hang starves the ESP32's idle task, and
+        # ESP-IDF's task watchdog prints it): its lines are the case under test, not a failure of the run
+        self.console.expect_fault = expect == "back"
 
         # The unit restarts into the trial and comes back on the network
         index = None
@@ -4256,6 +4548,8 @@ class Session:
             self.log.write("rc", f"update: {time.monotonic() - cut:.1f} s after the power cut: {back}")
             if back is None or back["running"] != before["running"]:
                 self.fail(f"update: after the power cut the unit should be back on the image it ran: {back}")
+            elif (back["last"] or {}).get("reason") != "power_cut":
+                self.fail(f"update: the trial's end should read as the power cut: {back['last']}")
             elif back_unit.read("settings") != export_before:
                 self.fail("update: the settings differ after the power cut")
             return
@@ -4464,8 +4758,9 @@ class Session:
         Returns:
             The exit code: 0 for PASS, 1 for FAIL.
         """
-        for core in self.openocd.halted_cores(self.elf):
-            self.fail(f"core not running: {core}")
+        if self.openocd is not None:
+            for core in self.openocd.halted_cores(self.elf):
+                self.fail(f"core not running: {core}")
         # Nothing this session turned is left turning, however it ended: the firmware does not stop a motor the console
         # turned (refused while a mode runs: the mode's own)
         for tube in ("coarse", "fine"):
@@ -4473,8 +4768,12 @@ class Session:
         if self.link_drops:
             self.log.write("rc", f"the probe's link dropped {self.link_drops} times and RTT was started again; "
                                  "reported, not judged")
+        if self.serial is not None and self.serial.drops:
+            self.log.write("rc", f"the console's port went away {self.serial.drops} times and came back (the chip "
+                                 "restarting); reported, not judged")
         self.console.close()
-        self.openocd.close()
+        if self.openocd is not None:
+            self.openocd.close()
         if self.failures:
             verdict = "VERDICT FAIL " + "; ".join(self.failures)
         else:
@@ -4486,8 +4785,11 @@ class Session:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Drive a unit through a debug probe (ADR-001).")
+    parser = argparse.ArgumentParser(description="Drive a unit through a debug probe (ADR-001), or an ESP32 board "
+                                                 "through its own USB (ADR-007).")
     parser.add_argument("--board", choices=sorted(BOARDS), default="pico_w")
+    parser.add_argument("--mac", help="an ESP32 board's unit, by its chip's MAC: its USB port's serial number "
+                                      "(default: OT_ESP32_MAC). Never a port's name: another ESP32 may be on the PC")
     parser.add_argument("--elf", help="the ELF on the unit (default: the board's build)")
     parser.add_argument("--pin", help="the PIN on the unit's Wi-Fi page, sent with every request over the network, "
                                        "for a unit whose web PIN is on (ADR-016, gate 3); the bench's units have it off")
@@ -4541,7 +4843,9 @@ def main():
                               help="the settings `last` must name as reset, their bits (0x20 the LEDs)")
     trial_parser.add_argument("--corrupt", action="store_true", help="change one byte of the image first")
     settings_parser = sub.add_parser("settings", help="copy the stored settings over the web API, and compare")
-    settings_parser.add_argument("--host", required=True, help="the unit's address")
+    settings_parser.add_argument("--host", help="the unit's address")
+    settings_parser.add_argument("--console", action="store_true",
+                                 help="read them through the console instead, for a unit with no network (ADR-007)")
     settings_parser.add_argument("--save", help="keep the copy in this folder")
     settings_parser.add_argument("--compare", help="fail on a field that differs from the copy in this folder")
     settings_parser.add_argument("--restore", help="write the copy in this folder back and store it, then compare: "
@@ -4775,6 +5079,10 @@ def run_command(session, args):
         session.reset()
     elif args.command == "watch":
         time.sleep(args.seconds)
+    elif args.command == "settings" and args.console:
+        session.settings_console(args.save, args.compare)
+    elif args.command == "settings" and args.host is None:
+        session.fail("settings: --host, or --console for a unit with no network")
     elif args.command == "settings":
         if args.restore:
             session.settings_restore(args.host, args.restore)

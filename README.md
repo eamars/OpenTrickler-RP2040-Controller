@@ -21,7 +21,7 @@ This is the firmware for the controller of the [OpenTrickler](https://github.com
 
 ## Supported hardware
 
-- Raspberry Pi Pico W or Pico 2 W
+- Raspberry Pi Pico W or Pico 2 W, or a Waveshare ESP32-S3-Pico in the controller's Pico socket
 - Mini 12864 display module, with its rotary encoder and three NeoPixel LEDs
 - Two TMC2209 stepper drivers (STEP/DIR, with their one-wire UART)
 - An optional servo gate: two miniature servos (TowerPro SG90/MG90S or similar)
@@ -88,6 +88,8 @@ Then build for your board:
 
 The Pico 2 W's build goes into `build\`, the Pico W's into `build_w\`. Each makes `full_install.uf2`, the file you copy onto the Pico's USB drive.
 
+The ESP32-S3-Pico's is built by ESP-IDF, at the version `toolchain.env` names (`ESP_IDF`), installed by Espressif's own installer: `.\build_esp32s3_pico.ps1 -ToolsPath <ESP-IDF's tools folder>` builds it into `build_esp32s3\`, its full install `full_install.bin`.
+
 To work in VS Code, start it with `.\run_vscode.ps1`, which sets up the environment first. Its CMake settings build for the Pico 2 W; change `PICO_BOARD` in `.vscode/settings.json` for the Pico W.
 
 ### On Linux
@@ -99,11 +101,11 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPICO_BOARD=pico2_w
 cmake --build build
 ```
 
-`setup_toolchain.sh` fetches the tools into `.toolchain/` in the repository. Use `-DPICO_BOARD=pico_w` for the Pico W.
+`setup_toolchain.sh` fetches the tools into `.toolchain/` in the repository. Use `-DPICO_BOARD=pico_w` for the Pico W. For the ESP32-S3-Pico, in ESP-IDF's environment: `idf.py -B build_esp32s3 build`.
 
 ### A release's files
 
-`python scripts/build_release.py` builds both boards' full installs and update images into `release\`, with their `manifest.json` and `SHA256SUMS`, as CI does on every build.
+`python scripts/build_release.py` builds every board's full install and update image into `release\`, all from one commit at one version, with their `manifest.json` and `SHA256SUMS`, as CI does on every build.
 
 ## Working on the firmware
 

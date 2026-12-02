@@ -22,8 +22,15 @@
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
 
+// mbedTLS 3.6 on the Pico SDK, 4.1 on ESP-IDF v6.1 (ADR-007, gate 2): 4 keeps its hashes and random numbers
+// behind PSA. The 3.6 lines are as they were, until the Pico SDK's mbedTLS is 4 too
+#include "mbedtls/build_info.h"
+#if MBEDTLS_VERSION_MAJOR < 4
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
+#else
+#include "psa/crypto.h"
+#endif
 #include "mbedtls/platform.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
@@ -56,8 +63,10 @@ static char https_url[HTTPS_URL_MAX];
 static mbedtls_ssl_context https_ssl;
 static mbedtls_ssl_config https_config;
 static mbedtls_x509_crt https_ca;
+#if MBEDTLS_VERSION_MAJOR < 4
 static mbedtls_entropy_context https_entropy;
 static mbedtls_ctr_drbg_context https_drbg;
+#endif
 static uint8_t https_rx[512];
 static size_t https_rx_len;
 static size_t https_rx_pos;
@@ -456,11 +465,16 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
 static bool https_setup(void) {
     mbedtls_x509_crt_init(&https_ca);
     mbedtls_ssl_config_init(&https_config);
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_entropy_init(&https_entropy);
     mbedtls_ctr_drbg_init(&https_drbg);
 
     static const unsigned char personal[] = "opentrickler";
     int ret = mbedtls_ctr_drbg_seed(&https_drbg, mbedtls_entropy_func, &https_entropy, personal, sizeof(personal) - 1);
+#else
+    // TLS takes its random numbers from PSA, started here (a second start is nothing)
+    int ret = psa_crypto_init() == PSA_SUCCESS ? 0 : -1;
+#endif
     if (ret != 0) {
         https_fail("no random numbers", ret);
         return false;
@@ -478,7 +492,9 @@ static bool https_setup(void) {
     }
     mbedtls_ssl_conf_authmode(&https_config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&https_config, &https_ca, NULL);
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_ssl_conf_rng(&https_config, mbedtls_ctr_drbg_random, &https_drbg);
+#endif
     return true;
 }
 
@@ -486,8 +502,10 @@ static bool https_setup(void) {
 static void https_teardown(void) {
     mbedtls_ssl_config_free(&https_config);
     mbedtls_x509_crt_free(&https_ca);
+#if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_ctr_drbg_free(&https_drbg);
     mbedtls_entropy_free(&https_entropy);
+#endif
 }
 
 

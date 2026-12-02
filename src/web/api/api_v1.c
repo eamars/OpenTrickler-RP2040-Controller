@@ -109,6 +109,9 @@ static void api_v1_get_display_frame(const http_server_request_t *request, http_
 }
 
 
+// Where lwIP counts its heap and pools (MEM_STATS, MEMP_STATS: the Pico's lwipopts.h). ESP-IDF's lwIP takes its
+// memory from the system heap and keeps neither count: there each is null, never a zero (ADR-007, gate 2)
+#if MEM_STATS && MEMP_STATS
 static void api_v1_json_pool(char *out, size_t room, size_t *len, const char *name, memp_t pool) {
     const struct stats_mem *mem = lwip_stats.memp[pool];
     char text[112];
@@ -116,6 +119,7 @@ static void api_v1_json_pool(char *out, size_t room, size_t *len, const char *na
              (unsigned) mem->used, (unsigned) mem->max, (unsigned) mem->avail, (unsigned long) mem->err);
     http_json_raw(out, room, len, text);
 }
+#endif
 
 
 // GET /api/v1/debug: figures for the soak and the proofs. Not part of v1
@@ -127,6 +131,7 @@ static void api_v1_get_debug(const http_server_request_t *request, http_server_r
     http_server_get_stats(&server);
     char text[448];     // the server's line, every count at 10 digits: about 370
 
+#if MEM_STATS && MEMP_STATS
     snprintf(text, sizeof(text), "{\"heap_free\":%u,\"heap_min\":%u,\"net\":{\"heap\":{\"used\":%u,\"max\":%u,"
              "\"size\":%u,\"err\":%lu},", (unsigned) xPortGetFreeHeapSize(),
              (unsigned) xPortGetMinimumEverFreeHeapSize(), (unsigned) lwip_stats.mem.used,
@@ -141,6 +146,12 @@ static void api_v1_get_debug(const http_server_request_t *request, http_server_r
     api_v1_json_pool(out, room, &len, "pbuf_pool", MEMP_PBUF_POOL);
     http_json_raw(out, room, &len, ",");
     api_v1_json_pool(out, room, &len, "netconn", MEMP_NETCONN);
+#else
+    snprintf(text, sizeof(text), "{\"heap_free\":%u,\"heap_min\":%u,\"net\":{\"heap\":null,\"tcp_pcb\":null,"
+             "\"tcp_seg\":null,\"pbuf\":null,\"pbuf_pool\":null,\"netconn\":null", (unsigned) xPortGetFreeHeapSize(),
+             (unsigned) xPortGetMinimumEverFreeHeapSize());
+    http_json_raw(out, room, &len, text);
+#endif
     snprintf(text, sizeof(text), "},\"server\":{\"accepted\":%lu,\"requests\":%lu,\"closed_idle\":%lu,"
              "\"closed_for_room\":%lu,\"aborted_stalled\":%lu,\"refused\":%lu,\"send_no_memory\":%lu,"
              "\"send_failed\":%lu,\"stream_make_ms\":%lu,\"stream_bytes\":%lu,\"stream_failed\":%lu,\"slots_used\":%u,"

@@ -1,0 +1,10 @@
+# The ESP32-S3-Pico's flash (ADR-007, M4). Two image slots of 4 MB each, the same on every ESP32 board, so one update
+# image serves them all; fixed for good at a unit's first install, since an update never writes this table. The flash
+# past ota_1 is the chip's to find at the start, left for a later ADR. No setting of ours is in nvs (E5): ESP-IDF keeps
+# its radio's calibration there.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+otadata,  data, ota,     0xf000,   0x2000
+phy_init, data, phy,     0x11000,  0x1000
+ota_0,    app,  ota_0,   0x20000,  4M
+ota_1,    app,  ota_1,   0x420000, 4M

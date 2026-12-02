@@ -1,6 +1,6 @@
 # ADR-007: the same firmware on the ESP32-S3-Pico
 
-Status: **Open** 2026-11-29: approved by the owner as written, with its requirements, its seven gates and what was proposed under "To settle" (ESP-IDF v6.1, slots of 4 MB to be checked against the image in gate 2); gate 1 under way ([progress](progress.md)). Drafted 2026-11-13; its requirements and gates written 2026-11-29 with the owner's four answers of that day. The chip, its PSRAM and its flash were read on the board, read only (2026-11-29); the pins below are still Waveshare's page and drawing, not checked on the board.
+Status: **Built** 2026-12-02, closed at the bench session with the owner ([progress](progress.md), "Closed"): every gate built and proven on the ESP32-S3-Pico, U4 by the owner's hands, the Pico W and the Pico 2 W run at the end; six departures accepted by the owner, and three checks that needed a Pico in the ESP32's controller skipped at the owner's word. Before that: **Open** 2026-11-29: approved by the owner as written, with its requirements, its seven gates and what was proposed under "To settle" (ESP-IDF v6.1, slots of 4 MB to be checked against the image in gate 2). **Gate 1 passed the same day** ([progress](progress.md)): every pin of the map works in the V2.1 controller's socket, GPIO33 to 37 among them. Drafted 2026-11-13; its requirements and gates written 2026-11-29 with the owner's four answers of that day.
 
 ## What we want
 
@@ -29,6 +29,11 @@ The ESP32-S3-Pico, in the controller's Pico socket, runs the same application: t
 - V3: "V3 is still not made. The pin map can be changed if needed." So V3 is a later board, and its pins can still follow what the firmware needs: this ADR hands those needs on at its close (gate 7).
 
 **2026-11-29, the approval:** "Approve.", asked "Approve ADR-007's plan and its gate 1?". The plan as written, its proposals under "To settle" with it, and gate 1.
+
+**2026-11-29, during gate 2:**
+- ESP-IDF v6.1 kept though it carries mbedTLS 4.1 where the Pico SDK has 3.6.6: "v6.1, as approved".
+- "No. For ADR-017, no Pico until the final sign off of the plan. Before that, you shall make sure the Pico W/2W builds are binary identical, with exception of any bug you noticed, or update of dependencies. For dependency update, you shall provide your justification stating why and how. I'm leaning towards no update unless absolutely necessary." ("ADR-017" read as this ADR.) P4 is written so.
+- "you shall prioritize on ESP32 port, no worry about Pico builds (in fact, don't build for Pico until the end of the ADR-017). Bottleline: You will not spend any time or token on polishing the software, until you have the full functional ESP32 build. Code cleanup and other compliance work shall be left until the end of the ADR." Read here as: gates 3 to 6 make the ESP32 do everything a Pico does first; the Pico's comparison, the cleanup and the compliance work (warnings, budgets in CI, the stacks' tidying, the docs) go to gate 7.
 
 ## Why here
 
@@ -82,11 +87,12 @@ It is the proof of ADR-006. A seam with one platform behind it is a guess. It co
 | Reset button | GP12 | **37** | | LED PWM3 | GP28 | 9 |
 | Neopixel | GP13 | 38 | | (Pico's ADC_VREF pin) | pin 35 | 10 |
 
-- **GPIO33 to 37.** Waveshare's page says they are used by octal PSRAM. The fine motor's STEP and EN, the EEPROM and the reset button land on them. This module's PSRAM is the 2 MB quad kind, which uses other pins, and the drawing shows 33 to 37 as plain GPIO. Not confirmed. V3's S3R8 takes them (above).
-- **The Pico's pin 35** is ADC_VREF. On this board it is GPIO10. What the controller board connects there is not known.
+- **GPIO33 to 37.** Waveshare's page says they are used by octal PSRAM. The fine motor's STEP and EN, the EEPROM and the reset button land on them. **Free on this module** (gate 1): Waveshare's schematic takes them to the header only, and the board drove and pulled each with its quad PSRAM whole throughout. V3's S3R8 takes them (above).
+- **The Pico's pin 35** is ADC_VREF. On this board it is GPIO10. Not connected on V2.1 (its netlist; gate 1).
 - No strapping pin (0, 3, 45, 46) is on the header.
-- GPIO39 to 42 can serve as the chip's JTAG pins; the encoder and the display's CS sit on them. To be checked that they come up as plain pins.
-- **At reset**, the RP chips' pins come up with their pull-downs on, so a STEP pin does not float before the firmware sets it. The S3's do not all: what each motor pin does from power-on to the firmware's start is to be measured.
+- GPIO39 to 42 can serve as the chip's JTAG pins; the encoder and the display's CS sit on them. They come up as plain pins (gate 1).
+- **At reset**, the RP chips' pins come up with their pull-downs on, so a STEP pin does not float before the firmware sets it. **The S3's STEP and DIR float** from power-on until a firmware takes them, with nothing on the controller or the driver modules to hold them; the bench's driver modules hold EN high, so the drivers stay off meanwhile (gate 1).
+- **The power path:** USB's VBUS reaches VSYS through a Schottky diode on the module, so the controller's 5 V cannot back-feed the PC, as with a Pico (gate 1).
 
 **What ESP-IDF gives in place of the Pico SDK**
 - The owner's notes on issue #83: step pulses by the RMT peripheral (ESP-IDF's stepper example), the LEDs by RMT (`led_strip`).
@@ -127,7 +133,7 @@ The owner's number each serves is in brackets. "Shown" says how; the gate that s
 - **P1. The flash and RAM as they are:** on the Pico W the bootloader and the slots at their offsets and sizes, on the Pico 2 W its partition table; the full installs; the FreeRTOS heap (112 KB and 144 KB), lwIP's 40,960 bytes, LVGL's 14 KB, every task's stack and priority, every module's optimisation.
 - **P2. The EEPROM's map as it is**, slot for slot (`eeprom.h`).
 - **P3. The release's Pico files and manifest keys as they are** (`pico_w_a`, `pico_w_b`, `pico2_w`, their full installs), and their build commands and scripts.
-- **P4. Shown at every gate:** both Pico images compared with main's by `tools/symbols_compare.py`, every function that changed named and meant. A gate that changes a file the Pico builds is proven on the Pico on the probe (`flash`, `menu_tour --compare`, `charge_cycle`, and that file's own proof); one that changes none shows the images the same but for the version. `module_graph.py`, `host_test.py` and `release_records.py` pass.
+- **P4. The Pico's images binary identical to main's** (the owner, 2026-11-29), but for a bug's fix, or a dependency's update given with why and how (the owner leans to none): compared byte for byte by `tools/image_compare.py` (every file of each build, the version's and the commit's text and the seal the only bytes that may differ), the release's five builds among them. **No Pico is built or run until the ADR's end:** the comparison then, and the Pico runs on the probe (`flash`, `menu_tour --compare`, `charge_cycle`) with the final sign-off. `module_graph.py`, `host_test.py` and `release_records.py` pass.
 - **P5. Shared code changed only where ESP-IDF needs it, and the least.** Three are known: the FreeRTOS includes' spelling, the board's name from the board's folder, lwIP's internal counts behind an interface. Each further one is written in progress.md with why.
 
 ### The EEPROM, the Pico's [5]
@@ -199,6 +205,8 @@ Each gate approved and built on its own, proven on the board before the next, an
 - **Its end:** a table in progress.md, each pin passed or not. If 33 to 37 are not free, the work stops and the owner decides (a different module, or a changed controller board).
 - Requirements shown: F7 in part, M2's kind, T3.
 
+**Passed 2026-11-29** ([progress](progress.md)): five runs of the pin test (`tools/esp32s3_pin_check`) in the V2.1 controller's socket, each 27 of 27 pins as the netlist says and the PSRAM whole; GPIO33 to 37 free; the power path as a Pico's; the unit's console found by the chip's MAC. Two things for the later gates: the S3's STEP pins float until a firmware takes them (gate 4), and the S3's own USB goes away for 0.3 s at each restart (gate 2's tools).
+
 ### Gate 2: the tree built by ESP-IDF, to the console
 
 - `ot_module()`'s ESP-IDF branch, the project, ESP-IDF v6.1 in `toolchain.env`, CI (B1, B2, B5); the shared changes (P5).
@@ -207,30 +215,68 @@ Each gate approved and built on its own, proven on the board before the next, an
 - `rc_run.py`'s ESP32 transport: `flash`, `send`, `reset`, `watch` (T2, T3).
 - Proof, on the board off the controller: the image starts, the console answers `state` and `stats`, each absent part said, no panic in a 10 minute `watch`; **`release_records.py` with both images' ELFs passes (E2)**; `module_graph.py` passes on both builds (F2); on the Pico on the probe, P4 (shared files change here).
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the whole tree links under ESP-IDF v6.1 (937 KB, 22% of its slot) and runs on the board, in the controller's socket (the image drives no pin), each part not built yet answering as absent and the firmware's own fail-early paths taking it; `rc_run.py --board esp32s3_pico` flashes, sends and resets it, and a 10-minute watch passes; every stored record is laid out as the Pico's compiler lays it (E2); both Pico images are binary identical to main's but for the commit's text and the seal (`tools/image_compare.py`). What differs from the plan:
+- **ESP-IDF v6.1 carries mbedTLS 4.1** (the Pico SDK 3.6.6): kept at the owner's word, the three mbedTLS users each with a 4.x branch beside their 3.6 lines;
+- **the modules' build files are as they were** but three, each naming its own target by a variable: a wrapper in the build folder makes each module a component, as ESP-IDF reads a component's file first in a script where `ot_module` is not;
+- **the chip's id is the flash's unique id**, not the MAC, which the S3 sends on the air;
+- **the ESP32's differences are its own:** the start-up's start of the scheduler wrapped by the linker on the ESP32 alone; lwIP's counts read as before where lwIP keeps them, "uncounted" where it keeps none;
+- **no Pico run** (the owner): the Pico images compared byte for byte in its place, the runs at the ADR's sign-off;
+- **the S3 takes more stack** than the Pico for the same code: measured with each part running in gates 3 and 4.
+
 ### Gate 3: the unit at rest: storage, the screen, the controls, the LEDs
 
 - The I2C for the EEPROM, the SPI for the UC1701, the pins' edges for the knob and buttons, the LED strips and the board's LED. In the controller's socket.
 - Proof: the settings a Pico 2 W left read the same, field for field against its copy, and one changed on the ESP32 read back by the Pico 2 W (E3, first part); `menu_tour --compare tests/menu_baseline/pico2_w` (F4), `reach`, `knob`, `press`; ADR-017's storage faults (`RC_TEST_EEPROM_ABSENT`, `RECORD_DAMAGED`, `SAVE_CUT`); the LEDs by the owner's eye.
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the pins, the I2C, the SPI and the LED strips on ESP-IDF's drivers. The ESP32 reads the EEPROM the Pico 2 W left, 205 fields of 205 the same (`rc_run.py settings --console`, the unit having no network yet); every screen drawn as the Pico 2 W's, pixel for pixel, but for what gates 4 and 5 bring (the network's mark, the drivers' fault) and the data stored since its baseline; `reach` whole but the charge's screens; ADR-017's storage faults as on the Pico; the panel, the knob and the LEDs by the owner's eye and hand, the LEDs' signal the Pico's bit for bit. What differs from the plan:
+- **the board's LED goes to gate 5,** with the network's task, its one caller;
+- **the Pico 2 W reading back what the ESP32 changed** waits for the ADR's end (no Pico until then, the owner);
+- **each task's stack is twice the Pico's on the S3** until the ADR's end sizes each from what was measured (the menu used 4,488 bytes; the Pico's 5,120 would leave 632).
+
 ### Gate 4: the motors and the scale
 
 - The two serial ports (the scale, the TMC line), the step pulses, the fault's stop, the servos.
+- **The motor pins taken first at the start,** EN high and STEP low, as early as ESP-IDF allows (its bootloader's hook, if that is earliest): on the S3 they float until then (gate 1), where the RP chips' pull-downs hold them.
 - Proof: `tmc <coarse|fine> setup`, `scale_frames` with the A&D, `charge_cycle`, `charge_fault`, `pulses` in its ESP32 form (F6); the rates on a logic analyser against the Pico 2 W's (F5); the motor pins from power-on with this firmware (F7); the servos' widths measured.
+
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the serial ports, the step pulses (RMT, counted by PCNT), the fault's stop and the servos on ESP-IDF's drivers; the motor pins taken in the bootloader's first hook. The drivers set up over the S3's UART with no failed write; every A&D frame read, idle and with both motors turning; `charge_cycle` and `reach` whole; `pulses` in its ESP32 form, the chip's own counters read inside the panic: steps as the fault came, none after the stop. What differs from the plan:
+- **no logic analyser** (the owner, gate 1): the rates by the chip's own counter. They run 0.6% (the highest) to 1.0% (the lowest) under the rate fed, some 12 us of low between two RMT transactions; weighed at the close against the Pico 2 W (F5);
+- **the servos last** (the owner: the bench's gate is not calibrated): their widths measured on a pin no servo is on, within 2 us of the Pico 2 W's; the servos on the controller not moved, and their two widths may take effect a period apart (F8), both the owner's word;
+- **`charge_fault` in gate 5:** it reads the charge's settings and asks its purge over the web API;
+- **the motor pins through the ROM's time** are the board's to hold (the driver modules' pull-ups keep EN high): handed to V3's board.
 
 ### Gate 5: the network
 
 - Wi-Fi as a station and as the hotspot, the captive portal's DHCP and DNS, mDNS, the web on ESP-IDF's lwIP, `net`.
 - Proof: `api_check`, `stream_check`, `web_robust`, `settings_roundtrip`, `tuning_check`, `pin_check`; `soak 600 --load --stream --throws` (no late feed, the heap given back); the set-up's join from the hotspot; a phone on the hotspot with no internet (the owner); `web_test.py --record` compared (F3).
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`: the Wi-Fi, the hotspot with ESP-IDF's DHCP server and a DNS server of ours, lwIP's own mDNS responder (the Pico's, compiled from ESP-IDF's lwIP), the module's LED; ESP-IDF's lwIP set as the Pico's, IPv4 alone. Every check passes but `api_check`'s update actions (gate 6); `soak 600 --load --stream --throws` with no late feed and the heap given back; F3 the same index and schema as the Pico W's v2.0.0; the owner's phone on the hotspot (the captive portal, the set-up), and the unit on the owner's four-node mesh. What differs from the plan:
+- **a bug of both chips fixed, the Pico's images with it** (the owner's word): every unit announced its services by the same names, and the second unit on a network lost its mDNS; each now by the unit's own name;
+- **every task of ours on core 1**, ESP-IDF's radio and lwIP on core 0: free to take either core, they held the motors' feed off (943 late feeds in a soak);
+- **a join tries each access point of the name**, ESP-IDF's `failure_retry_cnt`;
+- **`charge_fault` here**, from gate 4: ADR-013's five runs as on the Pico;
+- **open:** two console replies lost in some 10,000 commands (T2).
+
 ### Gate 6: updates and recovery
 
 - `update_slots.h` on ESP-IDF's OTA calls, the image's board and version, the trial's watchdog and note, E6; the release's ESP32 files and manifest key; the full install.
 - Proof: `slot_trial` confirmed, back and refused; `update` confirmed, back, refused, cut, `power-upload` and `power-trial` from the local OTA server; each chip refusing the other's image (U2); a Pico on 2.0.0 offered its own from a manifest with the ESP32's key (U3); a full install from the ROM's loader, the person's way (U4).
 
+**Built 2026-11-29** ([progress](progress.md)), on `adr007_gate2`, but for U4's person's way, **done by the owner at the bench on 2026-12-02** (BOOT and RESET, Espressif's web flasher in Chrome). Every outcome of an update on the ESP32: confirmed, back (not confirmed, did not start), refused (`not_newer`, `not_an_image`, `wrong_board`, `hash_mismatch`), cut, `power-upload` and `power-trial`; the unit's own download over HTTP and HTTPS from the local OTA server, the shipping build refusing the test chain; `api_check` 47 of 47; the full install made by each build and written through the ROM's loader. What differs from the plan:
+- **`slot_trial` not run:** it is the probe's, and the ESP32 has none; `update` gives each of its outcomes;
+- **the power cut is the EN pin,** pulled by the module's CH343: the nearest the PC comes, read by the S3 as a power-on;
+- **E6 settled with the Pico's record as it is:** a note passes between the chips only on the same release, or by a module swapped during a trial's minute with the power off, as between two Picos today;
+- **U3 built after the owner's word on one release train** (U3, above): `build_release.py` makes every target's images and checks each is of the commit; CI builds the Pico's and the ESP32's in their own jobs and makes the one release in a job after both (not yet run on GitHub). The bench's Pico W on 2.0.0 and the ESP32 each offered its own image from the same manifest. U2: the Pico W refused the ESP32's image as too large for its slot; the Pico 2 W's refusal at the close.
+
 ### Gate 7: the close
 
 - The owner's real throw against the Pico 2 W (F5); the module swap both ways, end to end, a settings' copy compared each way (E3); the budgets in CI (M5); AGENTS.md's ESP32 part; a manual if the ESP32 is to ship; the release's decision (U3). Closed in its branch before its PR.
 - **What V3's pins must give the firmware**, handed to V3's board (the owner: its pin map can still change), from what gates 1 to 6 found: the console on GPIO19 and 20; every motor pin quiet from power-on, with no strapping pin and no pin that pulses at the start; a counter's input on each STEP pin; the peripherals each part took; whatever else the gates met.
+
+**Built 2026-12-02** ([progress](progress.md), gate 7 and "Closed"): everything without hands done from 2026-11-29 (P4 byte for byte, the Pico W's and the ESP32's last runs, F8 as the owner accepted it, the test hooks, M5, AGENTS.md's ESP32 part, the README, V3's needs; on the ESP32 only the motors' task kept on core 1); then the bench session with the owner: U4 the person's way, the servo's first real move, the owner's real throws on the ESP32, the calibration, F6's two "no scale" refusals, the LEDs, U5; the Pico W's `charge_cycle`; the Pico 2 W on a board of its own (its step rates, the charge's cost against the ESP32's, its refusal of the ESP32's image); the manual's ESP32 section. What differs from the plan:
+- **a bug of both chips fixed, the Pico's images with it** (the owner: "Fix it here"): the network LED left dark by a command its queue dropped, after a retry from the hotspot (progress, the bench session);
+- **no module swap** (the owner): the Pico 2 W's runs on a board of its own; E3's way back, F5's comparison of real throws and the knob LEDs seen on a Pico in the ESP32's controller skipped ("Skip those checks");
+- **six departures accepted** (the owner, "Accept all"): T2's two lost console replies, F7's pins through the ROM's time left to V3's board, M5 by ESP-IDF's own size tool, B2's ESP-IDF found where its installer put it, F3 against the Pico W's recording, F5's ESP32 steps 0.6 to 1.0% slow.
 
 ## How the unit shows it works
 
