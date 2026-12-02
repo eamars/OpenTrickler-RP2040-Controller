@@ -45,3 +45,13 @@ Gate 1 closed 2026-12-02 at the owner's word ("Yes, close gate 1"), without the 
 Approved 2026-12-02 with the 10 ms and way a, and the owner's note: the tests do not assume the fastest scale, a slow scale is supported, the controller's period is not tied to the scale's (the README's gate 2 says how it is judged).
 
 **Where the work is** (read in the code, `charge_controller.c`): `fit()` runs on each reading while no weight a turn is carried, 4 rounds, each over every parcel kept since the quiet (up to 2,048, 20 s of the fine tube) with its lag worked out (`lag_at`) and a binary search among the readings kept (up to 512), each step adding the start's time in doubles. It runs until the room fills (`fit_cut`), so the worst is some 20 s after the quiet. `choose()` then walks every parcel again for the air. Neither depends on the scale's rate but through the readings kept (the search's depth, the rounds' sums).
+
+**Way a measured, and short** (the Pico W, 2026-12-02). A throwaway timing in the console (never committed; the unit flashed back to main's 2.0.0-37 after): the fit's 4 rounds over 2,048 parcels and 400 readings, the fine tube's speed swept so the lags span the table, each version giving the same weight a turn (0.807445):
+
+| One reading's fit | Time |
+|---|---|
+| Today's code | 495 to 510 ms |
+| Way a's least with the same answers (the start's time once, the search walked from the last parcel's reading) | 239 to 247 ms |
+| The same at `-O2` | 219 to 234 ms |
+
+The rest is each parcel's own time, speed and lag, worked out again in each round in software doubles (the RP2040 has no floating point): keeping them across the rounds would take 32 KB of heap, and the Pico W has some 16 KB free through a charge. So way a, at its least, is some 23 times the 10 ms bound: **way a does not reach the bound** on the Pico W. As the README says, way b goes back to the owner before it is built.
