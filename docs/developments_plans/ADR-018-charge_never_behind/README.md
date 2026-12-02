@@ -1,6 +1,6 @@
 # ADR-018: a charge that never falls behind its scale
 
-Status: **Draft**, written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"). Not approved; nothing built.
+Status: **Open**: approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"), gate 1 under way ([progress](progress.md)). Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
 
 ## What we want
 
@@ -38,7 +38,7 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 
 ## What we do (to settle)
 
-**Gate 1: measured first, on the three boards.** The worst reading's work of an uncalibrated powder's first throw (the set-up above, live, nothing stored) on the Pico W, the Pico 2 W and the ESP32, on the simulated scale and on the A&D; and the web read through it. What gate 2 must reach is set from this, not guessed. The Pico W and the ESP32 on the simulated scale are measured (above, "Reproduced"); left, the Pico 2 W, the A&D, and the Pico W's web.
+**Gate 1: measured first, on the three boards.** The worst reading's work of an uncalibrated powder's first throw (the set-up above, live, nothing stored) on the Pico W, the Pico 2 W and the ESP32, on the simulated scale and on the A&D; and the web read through it. What gate 2 must reach is set from this, not guessed. The three boards on the simulated scale are measured ([progress](progress.md)); left, the A&D and the Pico W's web.
 
 **Gate 2: a reading's work bounded.** Three ways, each judged on the units and by `tests/step2_sim.py`:
 - **a. The same answers, less work** (recommended first): the fit's per-parcel lag and time worked out once a round rather than in the search, and the search walked in order where the parcels' order allows. The controller's results unchanged, so `step2.py` and its studies stand.
@@ -58,7 +58,9 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 - Where the ESP32 runs its tasks: ADR-007's gate 7.
 - The console's replies waiting through a charge that has fallen behind (seen on the ESP32): looked at again once gate 2 keeps the charge from falling behind.
 
-## To settle before approval
+## Still to settle
+
+Approved with these open: each is settled with the owner before its gate starts, from gate 1's measurements.
 
 - **Gate 2's way:** a first, measured; b only if a is not enough. c alongside, cheap.
 - **Gate 3's way:** refused at the start (recommended: the person is told why, nothing turns), or a throw's longest time. And whether a charge from zero gains is meant to be the tuner's to start.
