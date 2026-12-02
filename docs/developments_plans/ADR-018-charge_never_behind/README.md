@@ -1,15 +1,16 @@
 # ADR-018: a charge that never falls behind its scale
 
-Status: **Open**: approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"); gate 1 closed the same day, gate 2's target and way to be settled ([progress](progress.md)). Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
+Status: **Open**: approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"); gate 1 closed the same day; gate 2 approved that evening, under way ([progress](progress.md)). Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
 
 ## What we want
 
 - **A charge never holds the unit.** Whatever the powder, the web, the console, the Wi-Fi and the stop answer through a charge, on every board.
-- **A reading's work stays under the scale's interval,** so the charge's loop keeps pace with its scale and never stops yielding.
+- **A reading's work stays within a bound of its own,** whatever the scale's rate, so the charge's 1 ms loop keeps its own pace and never stops yielding. The controller's period is never tied to how often the scale reports, and a slow scale is supported as a fast one is (the owner, 2026-12-02).
 - **A throw that cannot reach its target is told at its start,** not left creeping at the tubes' least speeds.
 
 ## Owner's direction
 
+- 2026-12-02, gate 2 approved with the agent's proposal: a reading's work at most 10 ms on every board, by way a. With it: "make sure your test is not assuming the fastest responding scale. Slower scale must be supported. The controller response period should NOT be coupled with the scale reporting time."
 - 2026-11-30: "Yes, both", to the ESP32's part fixed in ADR-007's gate 7 (only the motors' task kept on core 1) and the charge's part "as its own ADR".
 - 2026-11-29 (ADR-007, gate 4): "Please don't use profile with 0 gain. It won't work."
 - 2026-11-28 (AGENTS.md): the auto-tuner is not touched and not studied; an agent may propose, with its justification, and builds nothing on it before the owner's word.
@@ -40,7 +41,7 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 
 **Gate 1: measured first, on the three boards.** The worst reading's work of an uncalibrated powder's first throw (the set-up above, live, nothing stored) on the Pico W, the Pico 2 W and the ESP32, on the simulated scale and on the A&D; and the web read through it. What gate 2 must reach is set from this, not guessed. **Closed 2026-12-02** ([progress](progress.md), "Closed"): the three boards on the simulated scale and the ESP32 on the A&D; the Pico W's web not read, at the owner's word.
 
-**Gate 2: a reading's work bounded.** Three ways, each judged on the units and by `tests/step2_sim.py`:
+**Gate 2: a reading's work bounded** (approved 2026-12-02). **The bound: 10 ms** at most for a reading's work, on every board, the Pico W the one that must pass; a number of its own, not a share of any scale's interval. **Judged** on a zero-gain throw of 3 minutes after the quiet (`charge 4` on a zero-gain load, the auto-tuner on), and on a sane powder's first throw, each at a fast scale's rate (20 a second, the A&D's) and a slow one's (2 and 1 a second, on the simulated scale): the bound held at every rate, and the 1 ms loop's tick never held longer than the bound. Three ways, each judged on the units and by `tests/step2_sim.py`:
 - **a. The same answers, less work** (recommended first): the fit's per-parcel lag and time worked out once a round rather than in the search, and the search walked in order where the parcels' order allows. The controller's results unchanged, so `step2.py` and its studies stand.
 - **b. The fit less often:** every few readings, or no more once its value has settled. Its results change; `step2.py` changed alike and its studies looked at again.
 - **c. The loop gives way:** at least a tick's block each iteration, whatever it owes. Others then always get time; on its own it does not keep the charge up with its scale.
@@ -62,5 +63,5 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 
 Approved with these open: each is settled with the owner before its gate starts, from gate 1's measurements.
 
-- **Gate 2's way:** a first, measured; b only if a is not enough. c alongside, cheap.
+- **Gate 2's way:** settled 2026-12-02: a first, measured on the Pico W; b only if a is not enough, brought back to the owner before it is built. A b would take the fit off the reading altogether, on a period of the controller's own, as the owner's note asks. c alongside, cheap.
 - **Gate 3's way:** refused at the start (recommended: the person is told why, nothing turns), or a throw's longest time. And whether a charge from zero gains is meant to be the tuner's to start.

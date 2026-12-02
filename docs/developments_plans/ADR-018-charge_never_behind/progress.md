@@ -39,3 +39,9 @@ Gate 1 closed 2026-12-02 at the owner's word ("Yes, close gate 1"), without the 
 - Only the ESP32 is held by it (its watchdog, and once its console for 73 s); the Picos' other core keeps their console.
 
 **What gate 2 must reach, proposed** (the agent's, for the owner's word before gate 2 starts): a reading's work at most **10 ms** on every board, a fifth of the A&D's interval, through a zero-gain throw of 3 minutes after the quiet (`charge 4` on the stored zero-gain load, the auto-tuner on); the Pico W, the slowest, the one that must pass. Just under the interval would leave the Pico W no margin against a faster scale or a longer throw.
+
+## Gate 2: a reading's work bounded
+
+Approved 2026-12-02 with the 10 ms and way a, and the owner's note: the tests do not assume the fastest scale, a slow scale is supported, the controller's period is not tied to the scale's (the README's gate 2 says how it is judged).
+
+**Where the work is** (read in the code, `charge_controller.c`): `fit()` runs on each reading while no weight a turn is carried, 4 rounds, each over every parcel kept since the quiet (up to 2,048, 20 s of the fine tube) with its lag worked out (`lag_at`) and a binary search among the readings kept (up to 512), each step adding the start's time in doubles. It runs until the room fills (`fit_cut`), so the worst is some 20 s after the quiet. `choose()` then walks every parcel again for the air. Neither depends on the scale's rate but through the readings kept (the search's depth, the rounds' sums).
