@@ -469,6 +469,8 @@ The owner, of the soak's hang: "Do this task here". Investigated, nothing built.
 
 ### Left at gate 7, 2026-11-30 (the owner away until the next day)
 
+Items 1 to 4 were done or skipped at the bench session of 2026-12-02 (below): the module swap was replaced by the Pico 2 W on a board of its own, and what needed a Pico in the ESP32's controller was skipped at the owner's word.
+
 Everything gate 7 can do without hands is done and committed on `adr007_gate2` (head `e4795244`, nothing pushed but the plan changes on main). The closing condition of the gate, and so of the ADR, is this list, in this order:
 
 1. **The bench session, the owner's hands** (about an hour with the throws). With the ESP32 in the Pico 2 W's controller:
@@ -482,6 +484,64 @@ Everything gate 7 can do without hands is done and committed on `adr007_gate2` (
 5. **The close, by the agent:** the manual's ESP32 section (`manuals/firmware_update_via_usb.md`, from step 1's U4); the ADR marked Built in its README, this file and the index; the PR opened with CI's first run of the new release job (not yet run on GitHub), its checks seen; the release's ESP32 files shipped at the owner's word after it (given: "Ship, after gate 7").
 
 Also open, not in the list: T2 (the console's two lost replies, looked at, not fixed); the console's replies held while a charge has fallen behind (ADR-018 bounds the work that holds them). **ADR-018** (Draft, on main) waits for the owner's approval and starts after ADR-007 closes.
+
+### The bench session, 2026-12-02
+
+The owner at the bench, the ESP32 in the Pico 2 W's controller with the A&D, the hopper filled; then the Pico W on its own controller (a G&G JJ223BF on its port, its jumper in doubt, so no scale read), then the Pico 2 W on a new controller board with its motor drivers alone. The ESP32 ran `2.0.0-23-dirty` (`622fd054`, a build from the investigation of 2026-11-30) at the start: its settings copied first (`logs/adr007/gate7_bench/esp32_before`, 25 resources).
+
+**On the ESP32**
+- **U4, the person's way: passed.** The head built (`2.0.0-27`, `7349d027`, a clean tree); the owner held BOOT, pressed RESET, and in Chrome's esptool-js on COM9 erased the flash and wrote `build_esp32s3\full_install.bin` (1,596,800 bytes) at `0x0`, then RESET. The unit then: slot A, `2.0.0-27`, not on trial; its 25 resources the same as before the erase.
+- **The module's LED: on, steady green, as the Pico W's.** On a joined station it is lit steady, not blinking (`led_interface_task`: a fast flicker while joining, a 1 s blink as the hotspot; the list above said "blinking", wrongly). Found **off** at the start of the session, on the old image after 2.7 days up and joined. On after U4's start, and still on after `wifi leave` and the rejoin 13 s later. Read in the code: a rejoin changes no state the LED task follows, and nothing turns it off while the unit is joined; the old image's LED and Wi-Fi code are the head's. Not found. The likeliest cause read is the LED itself: a WS2812 holds its colour only while nothing disturbs it, and the firmware sends it once a change, where the Pico W's LED is a pin's level. Proposed, not built: the ESP32 sends its LED's colour again every second (its own code only).
+- **The servo gate's first real move: passed.** At the owner's word, a small move by the API: the gate enabled live, the first command to the middle (ratio 0.5, both servos 1.4 ms: the first command after an enable goes straight to its place, `servo_gate.c`, so the middle, away from both ends), then 0.6 ramped, then 0.5; then the stored settings put back (disabled). "Both moved fine."
+- **F5, the owner's real throw, the ESP32's half.** AR2209,gr at 42.50 (the owner's "6.5CM" load on the Pico W), Load 1 pointed at it live, five throws started at the unit, the auto-tuner on:
+
+  | Throw | Weight | Time | Coarse | Fine | Fine stop at | Fall |
+  |---|---|---|---|---|---|---|
+  | 1 | 42.56 | 8.36 s | 5.88 s | 2.49 s | 42.48 | 0.08 |
+  | 2 | 42.56 | 9.10 s | 4.61 s | 4.49 s | 42.50 | 0.06 |
+  | 3 | 42.56 | 6.04 s | 4.61 s | 1.43 s | 42.48 | 0.08 |
+  | 4 | 42.54 | 5.79 s | 4.69 s | 1.10 s | 42.50 | 0.04 |
+  | 5 | 42.56 | 5.95 s | 4.61 s | 1.34 s | 42.50 | 0.06 |
+
+  Within 0.02 of each other, +0.04 to +0.06; the gains as stored throughout (fine kp 0.8889). The records: `logs/adr007/gate7_bench/esp32_throws.json`. **The Pico's half was skipped** (the owner, below), so no comparison.
+- **F1, the calibration: passed.** Never run on the ESP32 before. The owner ran the powder part on AR2209 and the scale part from the screen and discarded both results; nothing stored changed (read after). The cup part was not run (it fills the cup to its brim).
+
+  | | Found on the ESP32 | Stored (an earlier calibration) |
+  |---|---|---|
+  | Fine, coarse weight a turn | 0.8867, 10.38 | 0.8333, 10.84 |
+  | Least speeds, fine and coarse | 0.02, 0.16 | 0.02, 0.16 |
+  | Scale's settle | 573 ms | 550 ms |
+  | Scale's lag, slowest flow to fastest | 832, 678, 577, 567, 528 ms | 971, 784, 621, 513, 537 ms |
+
+- **F6, the two "no scale" refusals: passed.** `RC_TEST_NO_AND_FXI` (`build_esp32s3_no_and`) with the A&D's make stored: the start "the stored make (0) is not in this build: no scale reads, and a charge and a calibration are refused"; `GET /api/v1/scale` `driver` null; the API's charge start 409 `no_scale`; the console's `charge 30` and `calibrate scale` `no_scale`. `RC_TEST_SCALE_MAKE_UNKNOWN` (`build_esp32s3_make_unknown`): make 55 stored at its start, `driver` null, `saved` true, a charge 409 `no_scale`; then the head's image, which kept it: the scale page "Make ?", "no reading". The A&D's make stored again and the unit restarted: the A&D read.
+- **The 12864's LEDs, one at a time, the others off** (the owner: "the knob colour on the ESP32 seems off"): each of knob LED 1, knob LED 2 and the backlight red, green, blue, white, 6 s each. "Orders are correct", none lit out of turn; at white the two knob LEDs differ, "one is warm, one is cold". Same bits to both, and both decode red, green and blue alike, so each LED's own channels differ: the parts. At the stored #0f0f0f the same difference shows as gate 3's "orange-ish and blue". Not seen on a Pico in this controller (skipped, below).
+- **PWM3's two RGBW LEDs: passed** on the ESP32 and on the Pico W, each following knob LED 1 through red, green, blue, white and off. The Pico W's are brighter because its controller stores knob LED 1 at #ffffff, where this controller stores the default #0f0f0f: the setting, not the chip. **No firmware lights an RGBW LED's white:** the chip sends its white byte as 0 on both (`chip_leds_rp2.c`: `bits << 8` into a 32-bit shift; `chip_leds_esp32s3.c`: the white dropped), as v1.21 did (`pixel_grb << 8u`).
+- **U5: passed.** `espefuse summary` (read only, COM9): no secure boot, no flash encryption, download mode on, no JTAG disabled, nothing write-protected; as gate 1 read it.
+- The settings at the end the same as at the start, 25 resources (Load 8 renamed "E3-ESP32" and stored for E3's way back, named "Load 8" and stored again when that was skipped).
+
+**On the Pico W** (`2.0.0-21`, its code the head's: the commits since change only the ESP32's code and documents)
+- `charge_cycle`: `VERDICT PASS`, 30.000 of 30.000, 12.9 s to the cup's prompt; the cup check off by the owner's word, its hopper empty and the G&G not read. Its settings then the same as its gate 7 copy (`logs/adr007/g7_picow_before`). So the Pico W's runs at the ADR's end are whole: flash and `menu_tour` at gate 7, `charge_cycle` now.
+
+**On the Pico 2 W, on a new controller board with its motor drivers alone** (the owner: "You can do all test on the Pico 2W which is on the probe")
+- Flashed by the probe with the head (`2.0.0-27`); every record on that board's EEPROM read as it was (the board's own, written by an earlier firmware), `eeprom_kb=32`, both drivers found. No menu tour: a new board's settings are not its baseline's.
+- `charge_cycle`: `VERDICT PASS`, 30.000 of 30.000, 10.2 s; the cup check off (no scale, no hopper).
+- **F5's step rates, by the pin's own counter, as gate 4 counted the ESP32's:**
+
+  | | Pico 2 W: counted / fed a second | ESP32 (gate 4): counted / fed |
+  |---|---|---|
+  | The lowest: fine at 0.01 rev/s | 281.64 / 281.63: 0.0% | 278.8 / 281.60: 1.0% slow |
+  | The highest: coarse at 5 rev/s | 204,914 / 204,918: 0.0% | 203,365 / 204,604: 0.6% slow |
+
+  The PIO makes what it is fed; the ESP32's RMT runs 0.6 to 1.0% slow (some 12 us of low between two transactions, gate 4).
+- **The charge's cost, the same run on both** (`charge_cycle` on AR2208,gr, whose gains are the same on both controllers, coarse kp 0.025 and fine kp 2, never calibrated; on the ESP32 Load 1 pointed at it live, put back after): a reading's work at most 468 us and 98 on average on the Pico 2 W, **56,694 us and 7,940 on the ESP32**; the 1 ms tick 295/30 and 1,201/19. Both throws the same (30.000 in 10.2 s). The ESP32's most is more than the A&D's 48 ms between readings, so an uncalibrated powder can fall behind its scale there (2026-11-30's 81 ms, above). Not followed here: the charge's reading's work is ADR-018's. Read, not shown: the fit's binary search is in doubles, which the RP2350 does in hardware and the ESP32-S3, whose FPU is single precision, in software.
+- **U2, the Pico 2 W given the ESP32's image: refused.** `slot_trial --image build_esp32s3\app.elf --expect refused`: the ESP32's `app.bin` written by the probe into slot B (1,432 KB of its 1,792), then `update try`: "not_an_image: no whole image in the free slot", before any trial; slot A still running. So each chip refuses the other's image: the Pico W by its size (`413 too_large`, gate 6), the Pico 2 W as not an image, the ESP32 a Pico's (gate 6).
+
+**Skipped at the owner's word** ("Skip those checks", asked whether a Pico should go into the ESP32's controller for them):
+- **E3's way back**, a Pico reading what the ESP32 stored. It rests on E2 (every record laid out alike by both compilers, from both images' DWARF) and on the ESP32's saves through the spare slot (gate 3), not on a Pico reading the chip;
+- **F5's comparison of the real throws** with a Pico on the same controller;
+- **the knob LEDs' whites seen on a Pico** in this controller;
+- the swap back and its settings' read, with nothing swapped.
+- The Pico 2 W's own runs on its controller (its menu tour against its baseline): its images are main's byte for byte but for the commit's text and the seal (P4), so no code of the RP2350's own has changed.
 
 ### What V3's pins must give the firmware
 
