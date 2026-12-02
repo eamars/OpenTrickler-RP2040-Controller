@@ -29,7 +29,13 @@ The A&D FX-300i on the ESP32's controller, its hopper empty (the owner), Load 1 
 - **What it did:** ESP-IDF's watchdog reported IDLE0 starved 7 times, every 5 s from 21 to 51 s into the throw (the job task on core 0, once the Wi-Fi's task). The console answered each command on time, its commands 30 s apart; why it did here and was silent 73 s through the simulated scale's zero-gain throw is not studied. The web answered all 82 reads, every 2 s, the slowest in 115 ms, the median 65. The fine tube fed on time (no late feed). The charge stopped from the console; the cup read 0.0 before and after.
 - **So the A&D's frames change nothing:** the cost is the fit's, on the fine tube's time after the quiet, whatever the scale. A charge on the real scale with powder in the hopper was not run: the empty hopper with the workaround reaches the same work.
 
-### Left for gate 1
+### Closed
 
-- **The web read through it on the Pico W:** its address was not found on 2026-12-02. The ESP32's web answered every read; the Pico 2 W's is on its own hotspot.
-- **What gate 2 must reach,** set from these figures and settled with the owner before gate 2 starts.
+Gate 1 closed 2026-12-02 at the owner's word ("Yes, close gate 1"), without the web read through a throw on the Pico W: its address was not found that day, and its console answered within 50 ms through its worst throw, its other core serving it. The ESP32's web answered every read through both its throws; the Pico 2 W's is on its own hotspot.
+
+**What it found:**
+- Every board falls behind its scale on a throw long after the quiet: the Pico W 394 ms a reading, the ESP32 298 (simulated) and 212 (the A&D), the Pico 2 W 138. On a sane powder's first throw only the Pico 2 W stays under the A&D's 48 ms (31 ms).
+- The work is the fit's, on the fine tube's time after the quiet, whatever the scale sends.
+- Only the ESP32 is held by it (its watchdog, and once its console for 73 s); the Picos' other core keeps their console.
+
+**What gate 2 must reach, proposed** (the agent's, for the owner's word before gate 2 starts): a reading's work at most **10 ms** on every board, a fifth of the A&D's interval, through a zero-gain throw of 3 minutes after the quiet (`charge 4` on the stored zero-gain load, the auto-tuner on); the Pico W, the slowest, the one that must pass. Just under the interval would leave the Pico W no margin against a faster scale or a longer throw.
