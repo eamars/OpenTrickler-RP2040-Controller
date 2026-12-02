@@ -382,6 +382,7 @@ void charge_mode_get_cost(charge_cost_t * cost) {
     cost->reading_most_us = charge_reading_most_us;
     cost->reading_mean_us = charge_reading_count ? (uint32_t) (charge_reading_sum_us / charge_reading_count) : 0;
     cost->heap_low = charge_heap_low == SIZE_MAX ? 0 : (uint32_t) charge_heap_low;
+    cost->fit_late = step2 != NULL ? step2->controller.fit_late : 0;
 }
 
 
@@ -709,7 +710,12 @@ void charge_mode_wait_for_complete() {
     float last_reading = NAN;   // for the record's stops
     TickType_t wake = xTaskGetTickCount();
     while (true) {
-        vTaskDelayUntil(&wake, pdMS_TO_TICKS(1));
+        // The loop's own millisecond; a turn that ran past it still blocks a tick, so the tasks below it always get
+        // time (ADR-018, gate 2)
+        if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(1)) == pdFALSE) {
+            vTaskDelay(1);
+            wake = xTaskGetTickCount();
+        }
         if (charge_mode_stop_asked()) {
             motor_set_speed(SELECT_FINE_TRICKLER_MOTOR, 0);
             motor_set_speed(SELECT_COARSE_TRICKLER_MOTOR, 0);

@@ -38,6 +38,14 @@
 #define CHARGE_STARVED_SHARE 0.1
 #define CHARGE_EDGE_MAX 256             // parcels turned out within the lags before the quiet: their rest depends on
                                         // the weight a turn
+// The throw's own weight a turn is fitted on the controller's own clock, never on a reading (ADR-018, gate 2): each
+// fit begun at a boundary and published at the next, its work spread over the ticks between. The next boundary a
+// tenth of the time since the first reading kept away, and at least 0.1 s: the fit takes only the parcels that can
+// show from that reading on, so its work grows with that time, and the Pico W does each parcel's part in some
+// 0.12 ms (its four rounds), 100 parcels a second of the fine tube: the fit takes some 12% of its time. The ticks'
+// and readings' times alone decide it, so the same in tools/charge_sim/step2.py
+#define CHARGE_FIT_LEAST_MS 100.0
+#define CHARGE_FIT_SHARE 0.1
 
 // A channel: its PID's gains and the speeds it is held between, rev/s
 typedef struct {
@@ -141,8 +149,32 @@ typedef struct {
     bool held;                          // the fine PID's speed held at a limit: its integral held
     bool fit_cut;                       // parcels or readings past their room: the throw's own held as last found
 
+    // The fit on the controller's own clock (ADR-018, gate 2): at each boundary the fit begun at the one before is
+    // published (own, own_known) and another begun on what is kept then; its work done in slices on the ticks between
+    double rows_ms;                     // the first reading kept, when
+    double fit_next_ms;                 // the next boundary
+    bool fit_running;                   // a fit begun, not yet done
+    bool fit_done;                      // done, waiting for its boundary
+    bool fit_ok;                        // its result, once done
+    double fit_k;
+    int fit_first;                      // the first parcel that can show at a reading kept: those before it cannot
+    int fit_parcels;                    // what it is taken over: the parcels and readings kept at its boundary
+    int fit_rows;
+    int fit_round;
+    int fit_stage;                      // within a round: the parcels, the readings' sums, the slope's
+    int fit_i;                          // the next parcel or reading of the stage
+    int fit_lo;                         // the reading the last parcel was first shown at
+    double fit_x;                       // the round's sums
+    double fit_sum_x;
+    double fit_sum_w;
+    double fit_sxx;
+    double fit_sxw;
+    uint32_t fit_late;                  // fits finished at their boundary rather than on the ticks before it, since
+                                        // the controller's init
+
     charge_room_t *room;                // lent for the throw
     double unseen;                      // the air's turns
+    double air_k;                       // the weight a turn the air is due at (0: none known)
     int air_first;
     int air_count;
 

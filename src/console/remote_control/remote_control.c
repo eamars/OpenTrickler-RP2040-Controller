@@ -126,7 +126,7 @@ static bool remote_control_stats(const char *args, char *reply, size_t reply_siz
     charge_cost_t cost;
     charge_mode_get_cost(&cost);
     snprintf(reply, reply_size, "@ok stats heap_free=%u heap_min=%u tasks=%u stack_min=\"%s\":%u bad_frames=%lu "
-             "charge_tick_us=%lu/%lu charge_reading_us=%lu/%lu charge_heap_low=%lu eeprom_kb=%u",
+             "charge_tick_us=%lu/%lu charge_reading_us=%lu/%lu charge_heap_low=%lu charge_fit_late=%lu eeprom_kb=%u",
              (unsigned) xPortGetFreeHeapSize(),
              (unsigned) xPortGetMinimumEverFreeHeapSize(),
              (unsigned) task_count,
@@ -135,7 +135,7 @@ static bool remote_control_stats(const char *args, char *reply, size_t reply_siz
              (unsigned long) scale_get_bad_frames(),
              (unsigned long) cost.tick_most_us, (unsigned long) cost.tick_mean_us,
              (unsigned long) cost.reading_most_us, (unsigned long) cost.reading_mean_us,
-             (unsigned long) cost.heap_low, (unsigned) config_eeprom_kb());
+             (unsigned long) cost.heap_low, (unsigned long) cost.fit_late, (unsigned) config_eeprom_kb());
     return true;
 }
 

@@ -127,13 +127,15 @@ charge_start_result_t charge_mode_request_start(activity_by_t by, float target, 
                                                 int charge_profile);
 
 // What the controller costs (ADR-009, gate 3), since the unit started: its time each millisecond and each reading, the
-// most and the mean, in microseconds; the heap's least free while a charge ran
+// most and the mean, in microseconds; the heap's least free while a charge ran; the throw's own weight a turn's fits
+// finished at their boundary, not on the ticks before it (ADR-018, gate 2)
 typedef struct {
     uint32_t tick_most_us;
     uint32_t tick_mean_us;
     uint32_t reading_most_us;
     uint32_t reading_mean_us;
     uint32_t heap_low;
+    uint32_t fit_late;
 } charge_cost_t;
 void charge_mode_get_cost(charge_cost_t * cost);
 
