@@ -38,7 +38,7 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 
 ## What we do (to settle)
 
-**Gate 1: measured first, on the three boards.** The worst reading's work of an uncalibrated powder's first throw (the set-up above, live, nothing stored) on the Pico W, the Pico 2 W and the ESP32, on the simulated scale and on the A&D; and the web read through it. What gate 2 must reach is set from this, not guessed. The three boards on the simulated scale are measured ([progress](progress.md)); left, the A&D and the Pico W's web.
+**Gate 1: measured first, on the three boards.** The worst reading's work of an uncalibrated powder's first throw (the set-up above, live, nothing stored) on the Pico W, the Pico 2 W and the ESP32, on the simulated scale and on the A&D; and the web read through it. What gate 2 must reach is set from this, not guessed. The three boards on the simulated scale, and the ESP32 on the A&D, are measured ([progress](progress.md)); left, the Pico W's web.
 
 **Gate 2: a reading's work bounded.** Three ways, each judged on the units and by `tests/step2_sim.py`:
 - **a. The same answers, less work** (recommended first): the fit's per-parcel lag and time worked out once a round rather than in the search, and the search walked in order where the parcels' order allows. The controller's results unchanged, so `step2.py` and its studies stand.
