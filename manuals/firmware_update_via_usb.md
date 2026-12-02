@@ -8,9 +8,11 @@ This is how firmware is installed by cable: the first time, the move from an old
 1. Find out which Pico your controller board carries: the two take different files, and the wrong one does not start. The board's name is printed on the Pico: Pico W or Pico 2 W. If you cannot read it, follow steps 4 to 7 below without a file, until the Pico shows as a drive; the drive's name tells you. Then disconnect the USB cable and come back to step 2.
    - a drive named `RPI-RP2`: a Raspberry Pi Pico W;
    - a drive named `RP2350`: a Raspberry Pi Pico 2 W.
+   A controller board carrying a Waveshare ESP32-S3-Pico in place of the Pico is installed another way: see [The Waveshare ESP32-S3-Pico](#the-waveshare-esp32-s3-pico) below.
 2. From the [latest release](https://github.com/eamars/OpenTrickler-RP2040-Controller/releases/latest), download the file for your board. Each file's name starts with its version, `OpenTrickler-2.0.0-` for example, and ends:
    - Raspberry Pi Pico W: `pico_w_full_install.uf2`
    - Raspberry Pi Pico 2 W: `pico2_w_full_install.uf2`
+   - Waveshare ESP32-S3-Pico: `esp32s3_pico_full_install.bin`
 
    Take the full install, not the `update` files: those are for the update over Wi-Fi.
 3. If you want a copy of your settings, open the unit's web page and press **Export settings** under **Unit › Backup**. The install keeps your settings, but a copy does no harm. **Restore from a file**, beside it, also reads a copy made by an older version's web page.
@@ -23,4 +25,18 @@ This is how firmware is installed by cable: the first time, the move from an old
    ![pico-top-plug](../resources/firmware_update/plug-in-pico.png)
 8. Your file manager opens, with the Raspberry Pi Pico shown as a drive. Release the BOOTSEL button. Drag and drop the file you downloaded onto the drive. The Pico disconnects and the file manager closes: the firmware is installed.
    ![file_manager](../resources/firmware_update/file_manager.png)
+9. Disconnect the USB cable and connect the 12/24V power supply again. The unit starts on the new firmware.
+
+## The Waveshare ESP32-S3-Pico
+
+The ESP32-S3-Pico has no drive to copy a file onto. Its own loader takes the file from a web page instead, in Chrome or Edge on a desktop computer or laptop. As with a Pico, your settings are kept: they are stored on the controller board.
+
+1. From the [latest release](https://github.com/eamars/OpenTrickler-RP2040-Controller/releases/latest), download the file ending `esp32s3_pico_full_install.bin`.
+2. Disconnect the OpenTrickler controller board from the 12/24V power supply.
+3. Connect the ESP32-S3-Pico's USB-C port to your computer.
+4. Start the loader: on the ESP32-S3-Pico, hold down the **BOOT** button, press and release the **RESET** button, then release **BOOT**.
+5. In Chrome or Edge, open [Espressif's web flasher](https://espressif.github.io/esptool-js/) and press **Connect**. Two ports of the board are listed: choose the one named **USB JTAG/serial debug unit**.
+6. Press **Erase Flash** and wait until it has finished.
+7. Under **Program**, set **Flash Address** to **`0x0`**. The page offers `0x1000`, which leaves a board that does not start. Choose the file you downloaded, and press **Program**.
+8. When it has finished, press **Disconnect**, then press **RESET** on the ESP32-S3-Pico.
 9. Disconnect the USB cable and connect the 12/24V power supply again. The unit starts on the new firmware.
