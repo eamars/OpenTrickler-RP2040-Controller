@@ -366,6 +366,7 @@ static void value_target(const menu_row_t *row, char *out, size_t room) {
 
 static void value_reading(const menu_row_t *row, char *out, size_t room) {
     (void) row;
+    scale_want_weight();        // a person reads it: an asked scale (the G&G) is asked (ADR-019, gate 1)
     format_weight(scale_get_current_measurement(), out, room);
 }
 

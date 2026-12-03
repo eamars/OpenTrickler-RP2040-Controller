@@ -11,6 +11,7 @@
 #include "chip_serial.h"
 #include "rtos_port.h"
 
+#include "activity.h"
 #include "configuration.h"
 #include "scale.h"
 #include "eeprom.h"
@@ -471,6 +472,11 @@ bool scale_is_asking(void) {
 }
 
 
+bool scale_asks_now(void) {
+    return scale_reader_asks_now();
+}
+
+
 bool scale_tap_is_on(void) {
     return scale_tap_on;
 }
@@ -547,7 +553,78 @@ static volatile uint32_t scale_bad_frames = 0;
 static volatile uint32_t scale_rhythm_ms[SCALE_RHYTHM_INTERVALS];
 static volatile uint32_t scale_rhythm_count = 0;        // intervals kept since the start; the next goes at count % N
 static volatile TickType_t scale_last_reading_tick = 0;
-static volatile bool scale_has_read = false;
+static volatile bool scale_has_read = false;     // false again when the asks stop: the quiet's gap is no interval
+
+
+/*
+    Whether the weight is wanted (ADR-019, gate 1): an asked make (the G&G) is asked only then. A busy unit wants it; a
+    wait wants it while it waits and a moment after, as a job waits again; an explicit read wants it for a while after.
+    Each a tick count written from any task, but the count of waits under way, kept in a critical section
+*/
+#define SCALE_WANT_AFTER_WAIT_MS 1000u      // a job's next wait comes sooner than this
+#define SCALE_WANT_AFTER_READ_MS 5000u      // a person's read: the set-up's every 700 ms, a page on the screen
+static volatile TickType_t scale_wait_tick = 0;     // the start counts as both: the weight wanted at first
+static volatile TickType_t scale_read_tick = 0;
+static volatile uint32_t scale_waits = 0;
+
+// A reading published since the asks began again: the explicit read waits for one
+static volatile bool scale_fresh = true;
+
+
+static bool scale_wanted_within(TickType_t since, uint32_t ms) {
+    return (TickType_t) (xTaskGetTickCount() - since) < pdMS_TO_TICKS(ms);
+}
+
+
+bool scale_weight_wanted(void) {
+    return activity_unit() == ACTIVITY_UNIT_BUSY || scale_waits > 0 ||
+           scale_wanted_within(scale_wait_tick, SCALE_WANT_AFTER_WAIT_MS) ||
+           scale_wanted_within(scale_read_tick, SCALE_WANT_AFTER_READ_MS);
+}
+
+
+static void scale_wait_begins(void) {
+    scale_wait_tick = xTaskGetTickCount();
+    rtos_critical_enter();
+    scale_waits += 1;
+    rtos_critical_exit();
+}
+
+
+static void scale_wait_ends(void) {
+    rtos_critical_enter();
+    scale_waits -= 1;
+    rtos_critical_exit();
+    scale_wait_tick = xTaskGetTickCount();
+}
+
+
+void scale_asks_stop(void) {
+    scale_fresh = false;
+    // No reading from before the quiet: the weight none, the waits' give taken away, the next gap not counted in the
+    // rhythm
+    scale_config.current_scale_measurement = NAN;
+    if (scale_config.scale_measurement_ready) {
+        xSemaphoreTake(scale_config.scale_measurement_ready, 0);
+    }
+    scale_has_read = false;
+}
+
+
+void scale_want_weight(void) {
+    scale_read_tick = xTaskGetTickCount();
+}
+
+
+float scale_read_weight(uint32_t within_ms) {
+    scale_want_weight();
+    // A reading counted, not the waits' give taken: a job's wait keeps its reading
+    TickType_t began = xTaskGetTickCount();
+    while (!scale_fresh && (TickType_t) (xTaskGetTickCount() - began) < pdMS_TO_TICKS(within_ms)) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return scale_get_current_measurement();
+}
 
 
 void scale_publish_measurement(float weight) {
@@ -565,6 +642,7 @@ void scale_publish_measurement(float weight) {
     scale_has_read = true;
 
     scale_config.current_scale_measurement = weight;
+    scale_fresh = true;
     if (scale_config.scale_measurement_ready) {
         xSemaphoreGive(scale_config.scale_measurement_ready);
     }
@@ -598,6 +676,7 @@ uint32_t scale_get_usual_interval_ms(void) {
 
 
 bool scale_take_new_measurement(float * current_measurement) {
+    scale_wait_tick = xTaskGetTickCount();      // the pour's loop, each millisecond: the weight wanted (ADR-019)
     if (xSemaphoreTake(scale_config.scale_measurement_ready, 0) == pdTRUE) {
         *current_measurement = scale_get_current_measurement();
         return true;
@@ -621,13 +700,16 @@ bool scale_block_wait_for_next_measurement(uint32_t block_time_ms, float * curre
         delay_ticks = pdMS_TO_TICKS(block_time_ms);
     }
 
-    // You can only call this once the scheduler starts
-    if (xSemaphoreTake(scale_config.scale_measurement_ready, delay_ticks) == pdTRUE){
+    // You can only call this once the scheduler starts. The weight wanted before the wait blocks, so the reader asks
+    // whatever the unit's state (ADR-019): no waiter is left on a scale that is not asked
+    scale_wait_begins();
+    bool got = xSemaphoreTake(scale_config.scale_measurement_ready, delay_ticks) == pdTRUE;
+    scale_wait_ends();
+    if (got) {
         *current_measurement = scale_get_current_measurement();
-
         return true;
     }
-    
+
     // No valid measurement
     return false;
 }

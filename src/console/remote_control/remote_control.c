@@ -69,9 +69,9 @@ static bool remote_control_state(const char *args, char *reply, size_t reply_siz
     // The profile's name is stored without a terminator: print it by its length
     snprintf(reply, reply_size,
              "@ok state charge=%d weight=%.3f target=%.3f scale=\"%s\" ver=%s vcs=%s build=%s board=%s id=%s "
-             "up=%lu profile=\"%.*s\" form=%d sim=%d coarse=%.3f fine=%.3f drivers=%s,%s",
+             "up=%lu profile=\"%.*s\" form=%d sim=%d coarse=%.3f fine=%.3f drivers=%s,%s unit=%s",
              (int) charge_mode_get_state(),
-             scale_get_current_measurement(),
+             scale_read_weight(1000),           // a read of the weight (ADR-019): an asked scale asked again
              charge_mode_get_throw_target(),
              get_scale_driver_string(),
              version_string, vcs_hash, build_type,
@@ -84,7 +84,8 @@ static bool remote_control_state(const char *args, char *reply, size_t reply_siz
              motor_get_velocity(SELECT_COARSE_TRICKLER_MOTOR),
              motor_get_velocity(SELECT_FINE_TRICKLER_MOTOR),
              motor_driver_get_status_string(SELECT_COARSE_TRICKLER_MOTOR),
-             motor_driver_get_status_string(SELECT_FINE_TRICKLER_MOTOR));
+             motor_driver_get_status_string(SELECT_FINE_TRICKLER_MOTOR),
+             activity_unit_name(activity_unit()));
     return true;
 }
 
@@ -260,8 +261,8 @@ static bool remote_control_scale(const char *args, char *reply, size_t reply_siz
         return false;
     }
 
-    snprintf(reply, reply_size, "@ok scale tap=%d ask=%d scale=\"%s\"", scale_tap_is_on() ? 1 : 0,
-             scale_is_asking() ? 1 : 0, get_scale_driver_string());
+    snprintf(reply, reply_size, "@ok scale tap=%d ask=%d asks=%d scale=\"%s\"", scale_tap_is_on() ? 1 : 0,
+             scale_is_asking() ? 1 : 0, scale_asks_now() ? 1 : 0, get_scale_driver_string());
     return true;
 }
 

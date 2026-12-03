@@ -78,7 +78,8 @@ Wi-Fi, the web and the console stay up in every state. A scale that streams is n
   - The event stream's change test and the charge's status (the Trickler page's weight) read the weight without wanting it: a page left open does not block the scale's keys, the issue's own complaint.
   - **No waiter starved:** a waiter marks its want before it blocks; the reader, with no asks to make, looks at the want every 20 ms in place of its 1 s wait for a byte. The semaphore's give is taken away when the asks stop, so "the next reading" is always one asked after the want. A wait given no time limit is woken the same way.
   - The first reading after a quiet comes one ask later, as any reading does; the gap is not counted in the scale's rhythm.
-  - A weight not asked for reads as none: `null` in the API, "?" on the screen, as a scale that is not known reads. The G&G shows its own on its display meanwhile.
+  - A weight not asked for reads as none: `null` in the API, "no reading" on the screen, as a scale that sends nothing reads. The G&G shows its own on its display meanwhile.
+  - **An explicit read after a quiet** (the API's `GET /api/v1/scale`, the console's `state`) waits for one reading asked since, at most 1 s, counting readings rather than taking the waits' semaphore, so it never takes a job's reading; the screen's row only marks its want and shows the reading at its next draw. A read with no quiet before it does not wait.
   - No figure of the bench's scale is built in: the 5 s is a hold for a person's reads, and the asks stay 250 ms.
 - The console's `scale ask off` stays, for a test: the asks stopped whatever is wanted, until `scale ask on`.
 

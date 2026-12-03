@@ -16,6 +16,7 @@
 #include "step_pulses.h"
 #include "fault_handler.h"
 
+#include "activity.h"
 #include "motors.h"
 #include "eeprom.h"
 #include "common.h"
@@ -741,6 +742,9 @@ static void motor_driver_poll(motor_config_t * motor_config) {
         if (motor_driver_missed_polls[idx] >= MOTOR_STATUS_MISSED_POLLS) {
             printf("Motor driver %u: no answer to %u readings in a row\n", motor_config->uart_addr, MOTOR_STATUS_MISSED_POLLS);
             driver->ready = false;
+            if (motor_driver_faults[idx] != MOTOR_DRIVER_ABSENT) {
+                activity_attend();  // a fault the unit found: shown, not left in the dark (ADR-019)
+            }
             motor_driver_faults[idx] = MOTOR_DRIVER_ABSENT;
         }
         return;
@@ -775,6 +779,7 @@ static void motor_driver_poll(motor_config_t * motor_config) {
         printf("Motor driver %u: %s (DRV_STATUS %08lx, GSTAT %lx)\n", motor_config->uart_addr,
                motor_driver_fault_words[fault], (unsigned long) drv_status, (unsigned long) gstat);
         motor_driver_faults[idx] = fault;
+        activity_attend();          // a fault the unit found: shown, not left in the dark (ADR-019)
     }
 
     if (fault == MOTOR_DRIVER_RESET) {

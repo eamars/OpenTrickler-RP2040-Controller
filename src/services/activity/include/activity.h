@@ -22,6 +22,20 @@ typedef enum {
     ACTIVITY_CALIBRATION,       // ADR-009 step 1: a part of the calibration (calibration.c)
 } activity_t;
 
+/*
+ * The unit's state (ADR-019), worked out from what holds the unit, never set: busy while a job runs; attended while a
+ * person did something at the unit or over the network, or a job ended, within the attended time; idle otherwise.
+ * Nothing of it is stored: a start is attended. Each part follows it: the scale's asks (gate 1), the LEDs (gate 2)
+ */
+typedef enum {
+    ACTIVITY_UNIT_BUSY = 0,
+    ACTIVITY_UNIT_ATTENDED,
+    ACTIVITY_UNIT_IDLE,
+} activity_unit_t;
+
+// The attended time: idle once this long has passed with nothing marked (ADR-019, gate 1; a setting from gate 2)
+#define ACTIVITY_ATTENDED_MS (5u * 60u * 1000u)
+
 // Who asked for a start or a stop (api_v1.md, the events' `by`)
 typedef enum {
     ACTIVITY_BY_BUTTON = 0,
@@ -101,6 +115,15 @@ bool activity_in_throw(void);
 const char *activity_name(activity_t activity);
 // "button", "api", "console", "unit"
 const char *activity_by_name(activity_by_t by);
+
+/*
+ * A person did something (ADR-019): a turn or a press at the unit, a write over the network that the server took, or
+ * a fault the unit found by itself. From any task, an interrupt's excepted: a tick count written, no lock, no queue
+ */
+void activity_attend(void);
+activity_unit_t activity_unit(void);
+// "busy", "attended", "idle"
+const char *activity_unit_name(activity_unit_t unit);
 
 #ifdef __cplusplus
 }
