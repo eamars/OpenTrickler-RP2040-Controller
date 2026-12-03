@@ -1,6 +1,6 @@
 # ADR-019: the unit's state (busy, attended, idle), the G&G left free, the LEDs dimmed, and the web's zero
 
-Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word. **Re-gated the same day** ("Looks good") on gate 1's measurements ([progress](progress.md)): the asks block the scale's own keys, the tare among them, and not the zero the unit sends. Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up (2026-12-01). Read in the code at `c1b32ccf` (main). **Widened the same day** (the owner: "generalize your solution as I think we could utilize the same mechanism for LEDs"; then "I need you to consider state transition too ... Please note those into the ADR, then start working on it"): one state of the unit that each part follows, the scale's asks its first user, the LEDs its second. **Gate 1 built 2026-12-03** ([progress](progress.md)); the owner's real throw opted out on the proof that the throw is unchanged.
+Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word. **Re-gated the same day** ("Looks good") on gate 1's measurements ([progress](progress.md)): the asks block the scale's own keys, the tare among them, and not the zero the unit sends. Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up (2026-12-01). Read in the code at `c1b32ccf` (main). **Widened the same day** (the owner: "generalize your solution as I think we could utilize the same mechanism for LEDs"; then "I need you to consider state transition too ... Please note those into the ADR, then start working on it"): one state of the unit that each part follows, the scale's asks its first user, the LEDs its second. **Gate 1 built 2026-12-03** ([progress](progress.md)); the owner's real throw opted out on the proof that the throw is unchanged. **Gate 2 built 2026-12-04** ([progress](progress.md)), shown on the Pico W and the ESP32-S3-Pico, the Pico 2 W skipped by the owner's word. Gate 3 left.
 
 ## What we want
 
@@ -83,7 +83,7 @@ Wi-Fi, the web and the console stay up in every state. A scale that streams is n
   - No figure of the bench's scale is built in: the 5 s is a hold for a person's reads, and the asks stay 250 ms.
 - The console's `scale ask off` stays, for a test: the asks stopped whatever is wanted, until `scale ask on`.
 
-### Gate 2: the LEDs dimmed when idle
+### Gate 2: the LEDs dimmed when idle (Built)
 
 - A brightness the LEDs' code applies over whatever colours are current, never colours sent to dim them: waking puts back what the colours are now, by construction (ADR-007 met a network LED left dark by a dropped command). Dimmed over a few seconds, not cut; back on waking over half a second, not cut either (the owner, 2026-12-03: "Can you make the light smooth transition as well?"); the fade even as the eye sees it.
 - **The first touch only wakes:** a turn or a press on a unit whose LEDs are dimmed lights it and does nothing else, as a press ends an agent's hello today. The reset button still stops a job (none runs while idle).
