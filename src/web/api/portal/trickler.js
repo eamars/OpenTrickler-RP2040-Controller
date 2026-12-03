@@ -46,7 +46,9 @@ function renderCharge() {
     $("powder").disabled = running;
     $("target").disabled = running;
     document.querySelectorAll("[data-step]").forEach((key) => key.disabled = running);
-    $("zero").disabled = running;   // the charge zeroes the pan itself; a zero mid-throw would spoil it
+    // While the throw waits for zero, a zero puts right a drift the scale crept by (ADR-019, gate 3), and the unit
+    // refuses one past it. Once it pours, or waits for the cup, a zero would start a throw on whatever is on the pan
+    $("zero").disabled = running && !["starting", "zeroing"].includes(charge.state);
     $("start").hidden = running;
     $("stop").hidden = !running;
 
