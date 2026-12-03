@@ -6,7 +6,7 @@ Each release has its notes here, written before its tag:
 
 A tag is `vX.Y.Z`. The firmware built at it reports `X.Y.Z`, and a build N commits after it `X.Y.Z-N` (`scripts/gen_version.py`). The process is the Open Weapon Mount Computer's, so both are released the same way (ADR-004, gate 3).
 
-A **beta** is a pre-release for users: its notes give its install steps. The **formal release** that follows it is a higher version (v2.0.0 the beta, v2.0.1 or later the formal), so a unit on the beta is offered it over Wi-Fi: the unit offers only a version higher than its own (ADR-004). The release candidates v2.0.0 to v2.0.3 were removed and v2.0.0 given to the v2.0 beta (the owner, 2026-11-29). A unit still on one of them reports a higher version than the beta and is installed again by USB.
+A **beta** is a pre-release for users: its notes give its install steps. The **formal release** that follows it is a higher version (v2.0.0 and v2.0.1 the betas, a later version the formal), so a unit on a beta is offered it over Wi-Fi: the unit offers only a version higher than its own (ADR-004). The release candidates v2.0.0 to v2.0.3 were removed and v2.0.0 given to the v2.0 beta (the owner, 2026-11-29). A unit still on one of them reports a higher version than the beta and is installed again by USB.
 
 How a release is made:
 1. Write both files, carrying into them each item of [`next.md`](next.md) (what the changes since the last release ask the notes to say), empty its list, and commit them.
