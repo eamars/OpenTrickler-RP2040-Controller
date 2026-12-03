@@ -24,6 +24,7 @@
 #include <FreeRTOS.h>
 #include <task.h>
 #include <semphr.h>
+#include <timers.h>
 #include <string.h>
 
 #include "neopixel_led.h"
@@ -39,6 +40,13 @@
 #define NEOPIXEL_STRIP_12864 0
 #define NEOPIXEL_STRIP_PWM3 1
 
+// The lights dimmed at idle (ADR-019, gate 2): looked at this often, faded out over this long, lit again at once
+#define NEOPIXEL_DIM_LOOK_MS 50u
+#define NEOPIXEL_DIM_FADE_MS 3000u
+#define NEOPIXEL_FULL 255u
+#define NEOPIXEL_DIM_STEP ((NEOPIXEL_FULL * NEOPIXEL_DIM_LOOK_MS + NEOPIXEL_DIM_FADE_MS - 1u) / NEOPIXEL_DIM_FADE_MS)
+#define NEOPIXEL_DIM_DEFAULT_MINUTES 5u     // the owner, 2026-12-03
+
 
 // Global configuration for neopixel LED instance
 neopixel_led_config_t neopixel_led_config;
@@ -52,7 +60,15 @@ const eeprom_neopixel_led_metadata_t default_neopixel_led_metadata = {
     .pwm_out_led_chain_count = NEOPIXEL_LED_CHAIN_COUNT_2,  // 2x LED chains by default
     .pwm_out_led_is_rgbw = true,                            // Default to RGBW
     .pwm_out_led_colour_order = NEOPIXEL_COLOUR_ORDER_RGB,  // Default to RGB colour order
+    .dim_after_minutes = NEOPIXEL_DIM_DEFAULT_MINUTES,
 };
+
+// The colours last asked for, and the brightness they are shown at (ADR-019, gate 2): a brightness over whatever
+// colours are current, so lighting again shows what they are now. Both under the mutex
+static rgbw_u32_t neopixel_backlight_now;
+static rgbw_u32_t neopixel_led1_now;
+static rgbw_u32_t neopixel_led2_now;
+static uint32_t neopixel_brightness = NEOPIXEL_FULL;
 
 uint32_t urgbw_u32(rgbw_u32_t colour, neopixel_colour_order_t colour_order) {
 
@@ -92,16 +108,21 @@ void _neopixel_pwm_out_set_colour(uint32_t new_colour) {
 }
 
 
-void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t led1_colour, rgbw_u32_t led2_colour, bool block_wait) {
-    // Assign delay time
-    TickType_t ticks_to_wait = 0;
-    if (block_wait) {
-        ticks_to_wait = portMAX_DELAY;
-    }
-    // Wait for the mutex
-    if (xSemaphoreTake(neopixel_led_config.mutex, ticks_to_wait) != pdTRUE) {
-        return;  // unable to take mutex, return immediately
-    }
+static rgbw_u32_t neopixel_dimmed(rgbw_u32_t colour) {
+    rgbw_u32_t out;
+    out.r = (uint8_t) (colour.r * neopixel_brightness / NEOPIXEL_FULL);
+    out.g = (uint8_t) (colour.g * neopixel_brightness / NEOPIXEL_FULL);
+    out.b = (uint8_t) (colour.b * neopixel_brightness / NEOPIXEL_FULL);
+    out.w = (uint8_t) (colour.w * neopixel_brightness / NEOPIXEL_FULL);
+    return out;
+}
+
+
+// The colours now at the brightness now, onto both strips: the mutex held
+static void neopixel_paint(void) {
+    rgbw_u32_t led1_colour = neopixel_dimmed(neopixel_led1_now);
+    rgbw_u32_t led2_colour = neopixel_dimmed(neopixel_led2_now);
+    rgbw_u32_t mini12864_backlight_colour = neopixel_dimmed(neopixel_backlight_now);
 
     /* Important: do not change the order of LED update operations. 
        Neopixel LEDs on the same string are updated in the order they are sent. The update order has to be: 
@@ -120,9 +141,56 @@ void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t l
     _neopixel_pwm_out_set_colour(
         urgbw_u32(led1_colour, neopixel_led_config.eeprom_neopixel_led_metadata.pwm_out_led_colour_order)
     );
+}
+
+
+void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t led1_colour, rgbw_u32_t led2_colour, bool block_wait) {
+    // Assign delay time
+    TickType_t ticks_to_wait = 0;
+    if (block_wait) {
+        ticks_to_wait = portMAX_DELAY;
+    }
+    // Wait for the mutex
+    if (xSemaphoreTake(neopixel_led_config.mutex, ticks_to_wait) != pdTRUE) {
+        return;  // unable to take mutex, return immediately
+    }
+    neopixel_backlight_now = mini12864_backlight_colour;
+    neopixel_led1_now = led1_colour;
+    neopixel_led2_now = led2_colour;
+    neopixel_paint();
 
     // Release resource
     xSemaphoreGive(neopixel_led_config.mutex);
+}
+
+
+/*
+    The lights at idle (ADR-019, gate 2), from the timer's task: faded out a step at a time while the unit is idle, lit
+    at once when it is not. A mutex held elsewhere is waited for by no one: the next look tries again
+*/
+static void neopixel_dim_look(TimerHandle_t timer) {
+    (void) timer;
+    uint32_t want = activity_unit() == ACTIVITY_UNIT_IDLE ? 0u : NEOPIXEL_FULL;
+    if (want == neopixel_brightness) {
+        return;
+    }
+    if (xSemaphoreTake(neopixel_led_config.mutex, 0) != pdTRUE) {
+        return;
+    }
+    if (want > neopixel_brightness) {
+        neopixel_brightness = want;
+    }
+    else {
+        neopixel_brightness = neopixel_brightness > NEOPIXEL_DIM_STEP ? neopixel_brightness - NEOPIXEL_DIM_STEP : 0u;
+    }
+    neopixel_paint();
+    xSemaphoreGive(neopixel_led_config.mutex);
+}
+
+
+// The setting handed to the unit's state: its attended time (ADR-019, gate 2)
+static void neopixel_dim_hand_over(void) {
+    activity_set_attended_ms((uint32_t) neopixel_led_config.eeprom_neopixel_led_metadata.dim_after_minutes * 60000u);
 }
 
 
@@ -159,6 +227,10 @@ static const setting_field_t led_fields[] = {
     {.name = "pwm3_rgbw", .label = "PWM3 RGBW", .group = "PWM3",
      .about = "The PWM3 LEDs have a white as well as red, green and blue",
      .type = SETTING_BOOLEAN, LED_FIELD(pwm_out_led_is_rgbw), .applies = "at_restart"},
+    {.name = "dim_after_minutes", .label = "Dim when idle", .group = "Display board",
+     .about = "Minutes with no one at the unit (no turn, press or write over the network, no job) before its lights fade "
+              "out; 0 never. The first turn or press after only lights it",
+     .type = SETTING_INTEGER, LED_FIELD(dim_after_minutes), .min = 0.0f, .max = 240.0f, .applies = "now"},
 };
 
 
@@ -171,6 +243,7 @@ static void *led_settings_live(int32_t id) {
 static void led_settings_apply(const void *before, int32_t id) {
     (void) before;
     (void) id;
+    neopixel_dim_hand_over();
     // A mode colours the LEDs while it runs, and paints these back when it gives them up
     if (activity_get() == ACTIVITY_NONE) {
         const neopixel_led_colours_t *colours = &neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours;
@@ -223,6 +296,10 @@ bool neopixel_led_init(void) {
     }
 
     // Set default colour
+    const neopixel_led_colours_t *colours = &neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours;
+    neopixel_backlight_now = colours->mini12864_backlight_colour;
+    neopixel_led1_now = colours->led1_colour;
+    neopixel_led2_now = colours->led2_colour;
     _neopixel_led_set_colour(
         urgbw_u32(neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours.led1_colour, NEOPIXEL_COLOUR_ORDER_GRB),
         urgbw_u32(neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours.led2_colour, NEOPIXEL_COLOUR_ORDER_GRB),
@@ -245,6 +322,13 @@ bool neopixel_led_init(void) {
     );
 
     settings_register(&led_settings);
+
+    // Dimmed at idle (ADR-019, gate 2): the attended time handed over, and the lights looked at from the timer's task
+    neopixel_dim_hand_over();
+    TimerHandle_t dim = xTimerCreate("LED dim", pdMS_TO_TICKS(NEOPIXEL_DIM_LOOK_MS), pdTRUE, NULL, neopixel_dim_look);
+    if (dim == NULL || xTimerStart(dim, 0) != pdPASS) {
+        printf("LEDs: no timer to dim them at idle; they stay lit\n");
+    }
 
     return true;
 }

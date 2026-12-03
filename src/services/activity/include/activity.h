@@ -33,7 +33,8 @@ typedef enum {
     ACTIVITY_UNIT_IDLE,
 } activity_unit_t;
 
-// The attended time: idle once this long has passed with nothing marked (ADR-019, gate 1; a setting from gate 2)
+// The attended time at the start: idle once this long has passed with nothing marked (ADR-019), until the LEDs hand in
+// the person's setting (activity_set_attended_ms)
 #define ACTIVITY_ATTENDED_MS (5u * 60u * 1000u)
 
 // Who asked for a start or a stop (api_v1.md, the events' `by`)
@@ -122,6 +123,8 @@ const char *activity_by_name(activity_by_t by);
  */
 void activity_attend(void);
 activity_unit_t activity_unit(void);
+// The attended time, the person's setting (ADR-019, gate 2): 0, never idle
+void activity_set_attended_ms(uint32_t ms);
 // "busy", "attended", "idle"
 const char *activity_unit_name(activity_unit_t unit);
 

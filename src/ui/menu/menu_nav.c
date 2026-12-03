@@ -6,6 +6,7 @@
 */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <FreeRTOS.h>
@@ -1106,6 +1107,76 @@ static void value_backlight(const menu_row_t *row, char *out, size_t room) {
 }
 
 
+// --- The lights dimmed when idle (ADR-019, gate 2): a few times at the knob, any other from the web shown as it is
+
+static const uint8_t dim_minutes[] = {0, 1, 2, 5, 10, 15, 30, 60};
+#define DIM_CHOICES ((int) (sizeof(dim_minutes) / sizeof(dim_minutes[0])))
+static char dim_option_text[12];
+
+
+static int dim_count(void) {
+    return DIM_CHOICES;
+}
+
+
+static const char *dim_text(int minutes, char *out, size_t room) {
+    if (minutes == 0) {
+        snprintf(out, room, "Never");
+    }
+    else {
+        snprintf(out, room, "%d min", minutes);
+    }
+    return out;
+}
+
+
+static const char *dim_option(int idx) {
+    return idx >= 0 && idx < DIM_CHOICES ? dim_text(dim_minutes[idx], dim_option_text, sizeof(dim_option_text)) : NULL;
+}
+
+
+// The minutes stored, or -1 when they cannot be read
+static int dim_stored(void) {
+    char text[12];
+    if (!settings_read_text("settings/leds", "dim_after_minutes", text, sizeof(text))) {
+        return -1;
+    }
+    return atoi(text);
+}
+
+
+static int dim_current(void) {
+    int minutes = dim_stored();
+    for (int idx = 0; idx < DIM_CHOICES; idx += 1) {
+        if (minutes == dim_minutes[idx]) {
+            return idx;
+        }
+    }
+    return -1;
+}
+
+
+static const char *dim_choose(int idx) {
+    if (idx < 0 || idx >= DIM_CHOICES) {
+        return "no such time";
+    }
+    char text[8];
+    snprintf(text, sizeof(text), "%u", (unsigned) dim_minutes[idx]);
+    return settings_write_and_save("settings/leds", "dim_after_minutes", text);
+}
+
+
+static void value_dim(const menu_row_t *row, char *out, size_t room) {
+    (void) row;
+    int minutes = dim_stored();
+    if (minutes < 0) {
+        snprintf(out, room, "?");
+        return;
+    }
+    dim_text(minutes, out, room);
+}
+
+
 // --- The charge's chart: the throw's weight while it pours, as a share of the target, a point at each step of the
 // throw's own time (the time its title shows). When the points are full, every other one goes and the step doubles,
 // so each point keeps its time and a throw of any length fits; the view places them by time (the owner, 2026-11-18)
@@ -1348,6 +1419,8 @@ static const menu_row_t rows_display[] = {
     {.kind = ROW_CHOICE, .value = value_setting_choice, .path = "settings/display", .name = "rotation"},
     {.label = "Backlight", .kind = ROW_CHOICE, .value = value_backlight, .count = backlight_count,
      .option = backlight_option, .current = backlight_current, .choose = backlight_choose},
+    {.label = "Dim when idle", .kind = ROW_CHOICE, .value = value_dim, .count = dim_count, .option = dim_option,
+     .current = dim_current, .choose = dim_choose},
     {.kind = ROW_CHOICE, .value = value_setting_choice, .path = "settings/display", .name = "charge_view"},
     {.label = "Restart to apply", .kind = ROW_ACTION, .act = act_restart, .shown = shown_restart_pending},
 };

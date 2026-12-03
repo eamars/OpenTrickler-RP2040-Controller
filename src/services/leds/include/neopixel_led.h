@@ -71,6 +71,11 @@ typedef struct {
 #if RC_TEST_LAYOUT_CHANGE
     uint32_t rc_test_layout_change;     // a test build's: the stored layout another size (ADR-008, gate 2)
 #endif
+    // Minutes with no one at the unit before its lights fade out, 0 never (ADR-019, gate 2): the unit's attended time.
+    // Appended at the end, past the struct's old tail padding (three bytes): a record stored before it is 20 bytes,
+    // found at that size, and this field takes its default. After a test build's field, whose
+    // build is never a user's
+    uint8_t dim_after_minutes __attribute__((aligned(4)));
 } eeprom_neopixel_led_metadata_t;
 
 

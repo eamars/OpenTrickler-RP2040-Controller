@@ -25,6 +25,11 @@ static volatile activity_by_t activity_stop_by = ACTIVITY_BY_BUTTON;
 
 // When a person last did something, or a job ended (ADR-019): the start's tick, 0, until then
 static volatile TickType_t activity_attended_tick = 0;
+// The attended time, the person's setting (ADR-019, gate 2), handed in by the LEDs; 0: never idle
+static volatile uint32_t activity_attended_ms = ACTIVITY_ATTENDED_MS;
+// The attended tick that idle was reached from: idle stays until a new one, across the tick count's wrap (49 days)
+#define ACTIVITY_IDLE_NONE ((TickType_t) ~(TickType_t) 0)
+static volatile TickType_t activity_idle_from = ACTIVITY_IDLE_NONE;
 
 // The screen's two calls, handed over by the UI; NULL until then
 static const activity_screen_t *activity_screen = NULL;
@@ -230,13 +235,31 @@ void activity_attend(void) {
 }
 
 
+void activity_set_attended_ms(uint32_t ms) {
+    activity_attended_ms = ms;
+}
+
+
 activity_unit_t activity_unit(void) {
     if (activity_now != ACTIVITY_NONE) {
         return ACTIVITY_UNIT_BUSY;
     }
+    // Read once: a mark between the reads below is a new tick, which the latch does not match
+    TickType_t attended = activity_attended_tick;
+    uint32_t attended_ms = activity_attended_ms;
+    if (attended_ms == 0) {
+        return ACTIVITY_UNIT_ATTENDED;
+    }
+    if (activity_idle_from == attended) {
+        return ACTIVITY_UNIT_IDLE;
+    }
     // The time since, as a difference of tick counts: right across their wrap
-    TickType_t since = xTaskGetTickCount() - activity_attended_tick;
-    return since < pdMS_TO_TICKS(ACTIVITY_ATTENDED_MS) ? ACTIVITY_UNIT_ATTENDED : ACTIVITY_UNIT_IDLE;
+    TickType_t since = xTaskGetTickCount() - attended;
+    if (since < pdMS_TO_TICKS(attended_ms)) {
+        return ACTIVITY_UNIT_ATTENDED;
+    }
+    activity_idle_from = attended;
+    return ACTIVITY_UNIT_IDLE;
 }
 
 

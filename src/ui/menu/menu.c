@@ -340,7 +340,14 @@ void menu_task(void *p) {
         // over a job the reset button still stops it
         bool pressed = event != BUTTON_NO_EVENT && event != MENU_WAKE && event != MENU_REMOTE_SCREEN;
         if (pressed) {
-            activity_attend();      // a person at the unit (ADR-019)
+            // A person at the unit (ADR-019). The first touch of an idle unit only lights it (gate 2): its lights were
+            // dimmed, the person did not see the page. No job runs while idle, so no stop is lost
+            bool waking = activity_unit() == ACTIVITY_UNIT_IDLE;
+            activity_attend();
+            if (waking) {
+                event = BUTTON_NO_EVENT;
+                pressed = false;
+            }
         }
         if (menu_visiting && (pressed || goto_asked)) {
             menu_visit_end();
