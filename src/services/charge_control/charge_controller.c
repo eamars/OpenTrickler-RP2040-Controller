@@ -83,6 +83,7 @@ void charge_controller_init(charge_controller_t *controller) {
     controller->done = true;
     controller->coarse_rps = 0.0;
     controller->fine_rps = 0.0;
+    controller->fit_late = 0;
 }
 
 
@@ -101,6 +102,9 @@ static double parcel_speed(const charge_parcel_t *parcel) {
 }
 
 
+static void room_cut(charge_controller_t *controller);
+
+
 // A parcel kept. Before the quiet only those the air may need again; from the quiet on every one, for the throw's own
 // weight a turn and its rest; past the room the oldest go, and the throw is cut
 static void parcel_keep(charge_controller_t *controller, double at_s, double turns, double now_s) {
@@ -116,7 +120,7 @@ static void parcel_keep(charge_controller_t *controller, double at_s, double tur
         if (controller->parcel_count == CHARGE_PARCELS_MAX) {
             controller->parcel_first++;
             controller->parcel_count--;
-            controller->fit_cut = true;
+            room_cut(controller);
         }
         memmove(controller->room->parcels, &controller->room->parcels[controller->parcel_first],
                 (size_t) controller->parcel_count * sizeof(charge_parcel_t));
@@ -176,6 +180,7 @@ bool charge_controller_start(charge_controller_t *controller, charge_room_t *roo
     controller->reading = 0.0;
     controller->quiet_known = false;
     controller->k_known = charge_controller_carried(controller, &controller->k);
+    controller->air_k = controller->k_known ? controller->k : 0.0;
     controller->own_known = false;
     controller->held = false;
     controller->fit_cut = false;
@@ -192,6 +197,9 @@ bool charge_controller_start(charge_controller_t *controller, charge_room_t *roo
     controller->turned_total = 0.0;
     controller->starve_known = false;
     controller->starved = false;
+    controller->fit_next_ms = now_ms + CHARGE_FIT_LEAST_MS;
+    controller->fit_running = false;
+    controller->fit_done = false;
     return true;
 }
 
@@ -216,6 +224,10 @@ static void stop(charge_controller_t *controller) {
     controller->coarse_rps = 0.0;
     controller->done = true;
 }
+
+
+static void fit_boundary(charge_controller_t *controller);
+static void fit_work(charge_controller_t *controller, int budget);
 
 
 void charge_controller_tick(charge_controller_t *controller, double now_ms) {
@@ -255,6 +267,19 @@ void charge_controller_tick(charge_controller_t *controller, double now_ms) {
             controller->quiet_known = true;
             controller->quiet_at_s = now + lag_most(config) + config->settle_s;
         }
+        // The throw's own weight a turn, on the controller's own clock: published and begun again at each boundary,
+        // the next a tenth of the time since the first reading kept away (its work grows with it), at least
+        // CHARGE_FIT_LEAST_MS; worked out on the ticks between, each tick its share of what is left until the boundary
+        if (now_ms >= controller->fit_next_ms) {
+            fit_boundary(controller);
+            double since_rows = controller->row_count > 0 ? now_ms - controller->rows_ms : 0.0;
+            controller->fit_next_ms = now_ms + fmax(CHARGE_FIT_LEAST_MS, CHARGE_FIT_SHARE * since_rows);
+        } else if (controller->fit_running) {
+            int left = (FIT_ROUNDS - controller->fit_round) *
+                       (controller->fit_parcels - controller->fit_first + 2 * controller->fit_rows);
+            int ticks = (int) (controller->fit_next_ms - now_ms);
+            fit_work(controller, ticks > 1 ? (left + ticks - 1) / ticks : left);
+        }
     }
     // The stop, once the reading is within the fine threshold under the target (main's rule): never cut on the forecast
     if (controller->fine_rps > 0.0 && reached(controller)) {
@@ -263,95 +288,205 @@ void charge_controller_tick(charge_controller_t *controller, double now_ms) {
 }
 
 
-/*
- * The throw's own weight a turn: the slope of the readings since the quiet on the fine turns shown, each parcel shown
- * after the lag at its own flow, and so at the weight a turn being found: solved by repeating from the table's middle
- * lag. False until KNOWN_TURNS are shown in KNOWN_ROWS readings. Each parcel's turns count from the first reading at
- * or after it is due (numpy's searchsorted on the parcels sorted by when they are due, done the other way round)
- */
-static bool fit(charge_controller_t *controller, double *k_out) {
-    const charge_config_t *config = &controller->config;
-    const int rows = controller->row_count;
-    if (rows < KNOWN_ROWS) {
-        return false;
-    }
-    const double middle = lag_median(config);
-    double k = 0.0;
-    bool first = true;
-    for (int round = 0; round < FIT_ROUNDS; round++) {
-        for (int r = 0; r < rows; r++) {
-            controller->room->shown_at_row[r] = 0.0;
-        }
-        for (int i = 0; i < controller->parcel_count; i++) {
-            const charge_parcel_t *parcel = parcel_at(controller, i);
-            double lag = first ? middle : lag_at(config, parcel_speed(parcel) * k);
-            double due = parcel_at_s(controller, parcel) + lag;
-            // the first reading at or after it is due; none: never shown
-            int lo = 0, hi = rows;
-            while (lo < hi) {
-                int mid = (lo + hi) / 2;
-                if ((controller->start_ms / 1000.0 + controller->room->rows[mid].t_s) < due) {
-                    lo = mid + 1;
-                } else {
-                    hi = mid;
-                }
-            }
-            if (lo > 0 && lo < rows) {
-                controller->room->shown_at_row[lo] += parcel->turns;
-            }
-        }
-        // x: the turns shown since the first reading; the least squares' slope of the weights on it
-        double x = 0.0, sum_x = 0.0, sum_w = 0.0;
-        for (int r = 0; r < rows; r++) {
-            x += controller->room->shown_at_row[r];
-            controller->room->shown_at_row[r] = x;
-            sum_x += x;
-            sum_w += controller->room->rows[r].weight;
-        }
-        if (x < KNOWN_TURNS) {
-            return false;
-        }
-        double mean_x = sum_x / rows, mean_w = sum_w / rows, sxx = 0.0, sxw = 0.0;
-        for (int r = 0; r < rows; r++) {
-            double dx = controller->room->shown_at_row[r] - mean_x;
-            sxx += dx * dx;
-            sxw += dx * (controller->room->rows[r].weight - mean_w);
-        }
-        k = sxw / sxx;
-        if (!(k > 0.0)) {
-            return false;
-        }
-        first = false;
-    }
-    *k_out = k;
-    return true;
+static void fit_end(charge_controller_t *controller, bool ok) {
+    controller->fit_running = false;
+    controller->fit_done = true;
+    controller->fit_ok = ok;
 }
 
 
-// The weight a turn the forecast takes now: the carried one where there is one, else the throw's own once known; the
-// air's parcels made due again at it
+// A round's start: no turns shown at any reading yet, its parcels from the first that can show
+static void fit_round_begin(charge_controller_t *controller) {
+    for (int r = 0; r < controller->fit_rows; r++) {
+        controller->room->shown_at_row[r] = 0.0;
+    }
+    controller->fit_stage = 0;
+    controller->fit_i = controller->fit_first;
+    controller->fit_lo = 0;
+}
+
+
+/*
+ * The throw's own weight a turn: the slope of the readings since the quiet on the fine turns shown, each parcel shown
+ * after the lag at its own flow, and so at the weight a turn being found: solved by repeating from the table's middle
+ * lag. None until KNOWN_TURNS are shown in KNOWN_ROWS readings. Each parcel's turns count from the first reading at
+ * or after it is due (numpy's searchsorted on the parcels sorted by when they are due, done the other way round).
+ * Taken over the parcels and readings kept at its boundary (they are only added to after it, never moved but by the
+ * room's cut, which ends the fit), and worked out a slice at a time: at most `budget` parcels placed or readings
+ * summed, all of it for a budget below 0. Each parcel's reading is walked to from the last one's: the same reading a
+ * binary search finds, the readings being in time's order
+ */
+static void fit_work(charge_controller_t *controller, int budget) {
+    const charge_config_t *config = &controller->config;
+    const double start_s = controller->start_ms / 1000.0;
+    const charge_row_t *rows = controller->room->rows;
+    double *shown = controller->room->shown_at_row;
+    const int n = controller->fit_rows;
+    while (controller->fit_running && budget != 0) {
+        if (controller->fit_stage == 0) {
+            // Each parcel's turns at the reading it is first shown at
+            const double middle = lag_median(config);
+            while (controller->fit_i < controller->fit_parcels && budget != 0) {
+                const charge_parcel_t *parcel = parcel_at(controller, controller->fit_i);
+                double lag = controller->fit_round == 0 ? middle :
+                             lag_at(config, parcel_speed(parcel) * controller->fit_k);
+                double due = parcel_at_s(controller, parcel) + lag;
+                // the first reading at or after it is due; none: never shown
+                int lo = controller->fit_lo;
+                while (lo < n && (start_s + rows[lo].t_s) < due) {
+                    lo++;
+                }
+                while (lo > 0 && (start_s + rows[lo - 1].t_s) >= due) {
+                    lo--;
+                }
+                controller->fit_lo = lo;
+                if (lo > 0 && lo < n) {
+                    shown[lo] += parcel->turns;
+                }
+                controller->fit_i++;
+                budget--;
+            }
+            if (controller->fit_i == controller->fit_parcels) {
+                controller->fit_stage = 1;
+                controller->fit_i = 0;
+                controller->fit_x = 0.0;
+                controller->fit_sum_x = 0.0;
+                controller->fit_sum_w = 0.0;
+            }
+        } else if (controller->fit_stage == 1) {
+            // x: the turns shown since the first reading
+            while (controller->fit_i < n && budget != 0) {
+                controller->fit_x += shown[controller->fit_i];
+                shown[controller->fit_i] = controller->fit_x;
+                controller->fit_sum_x += controller->fit_x;
+                controller->fit_sum_w += rows[controller->fit_i].weight;
+                controller->fit_i++;
+                budget--;
+            }
+            if (controller->fit_i == n) {
+                if (controller->fit_x < KNOWN_TURNS) {
+                    fit_end(controller, false);
+                    return;
+                }
+                controller->fit_stage = 2;
+                controller->fit_i = 0;
+                controller->fit_sxx = 0.0;
+                controller->fit_sxw = 0.0;
+            }
+        } else {
+            // The least squares' slope of the weights on x
+            const double mean_x = controller->fit_sum_x / n;
+            const double mean_w = controller->fit_sum_w / n;
+            while (controller->fit_i < n && budget != 0) {
+                double dx = shown[controller->fit_i] - mean_x;
+                controller->fit_sxx += dx * dx;
+                controller->fit_sxw += dx * (rows[controller->fit_i].weight - mean_w);
+                controller->fit_i++;
+                budget--;
+            }
+            if (controller->fit_i == n) {
+                double k = controller->fit_sxw / controller->fit_sxx;
+                if (!(k > 0.0)) {
+                    fit_end(controller, false);
+                    return;
+                }
+                controller->fit_k = k;
+                controller->fit_round++;
+                if (controller->fit_round == FIT_ROUNDS) {
+                    fit_end(controller, true);
+                    return;
+                }
+                fit_round_begin(controller);
+            }
+        }
+    }
+}
+
+
+/*
+ * A boundary of the controller's clock: the fit begun at the one before published (finished here if the ticks did
+ * not), and another begun on what is kept now. The throw's own is found only where it is taken: with nothing carried,
+ * and while the room holds the throw; past it the own is held as last found
+ */
+static void fit_boundary(charge_controller_t *controller) {
+    if (controller->fit_running) {
+        fit_work(controller, -1);
+        controller->fit_late++;
+    }
+    if (controller->fit_done) {
+        controller->own_known = controller->fit_ok;
+        if (controller->fit_ok) {
+            controller->own = controller->fit_k;
+        }
+        controller->fit_done = false;
+    }
+    double carried;
+    if (charge_controller_carried(controller, &carried) || controller->fit_cut) {
+        return;
+    }
+    controller->fit_parcels = controller->parcel_count;
+    controller->fit_rows = controller->row_count;
+    controller->fit_round = 0;
+    controller->fit_k = 0.0;
+    if (controller->fit_rows < KNOWN_ROWS) {
+        fit_end(controller, false);
+        return;
+    }
+    // A parcel due before the first reading kept, at the slowest lag, is shown at no reading the fit counts: the
+    // parcels from the first that can be (they are in the order turned out). The same answers as taking them all; a
+    // millisecond's room for the lag's interpolation rounding
+    const double first_row = controller->start_ms / 1000.0 + controller->room->rows[0].t_s;
+    const double slowest = lag_most(&controller->config) + 0.001;
+    int lo = 0, hi = controller->fit_parcels;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (parcel_at_s(controller, parcel_at(controller, mid)) + slowest < first_row) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    controller->fit_first = lo;
+    fit_round_begin(controller);
+    controller->fit_running = true;
+}
+
+
+// The room's cut: the parcels kept are moved, so a fit under way ends; the own is held as last found
+static void room_cut(charge_controller_t *controller) {
+    controller->fit_cut = true;
+    controller->fit_running = false;
+    controller->fit_done = false;
+}
+
+
+// The weight a turn the forecast takes now: the carried one where there is one, else the throw's own as last
+// published. When it changed, the air's parcels are made due again at it: those turned out within the slowest lag of
+// now, found from the newest back (the parcels are kept in the order turned out). Unchanged, the air is as the ticks
+// made it at that weight a turn, and a reading's work does not grow with how often the scale reads
 static void choose(charge_controller_t *controller) {
     const charge_config_t *config = &controller->config;
     double carried;
     bool has_carried = charge_controller_carried(controller, &carried);
-    // The throw's own is found only where it is taken: with nothing carried. Past the room it is held as last found
-    if (!has_carried && !controller->fit_cut) {
-        controller->own_known = controller->row_count > 0 && fit(controller, &controller->own);
-    }
     controller->k_known = has_carried || controller->own_known;
     controller->k = has_carried ? carried : controller->own;
     double now = controller->last_tick_s;
     double k = controller->k_known ? controller->k : 0.0;
+    if (k == controller->air_k) {
+        return;
+    }
+    controller->air_k = k;
     controller->air_first = 0;
     controller->air_count = 0;
     controller->unseen = 0.0;
     double newest = lag_most(config) + PARCEL_S;
-    for (int i = 0; i < controller->parcel_count; i++) {
+    int first = controller->parcel_count;
+    while (first > 0 && parcel_at_s(controller, parcel_at(controller, first - 1)) >= now - newest) {
+        first--;
+    }
+    for (int i = first; i < controller->parcel_count; i++) {
         const charge_parcel_t *parcel = parcel_at(controller, i);
         double at = parcel_at_s(controller, parcel);
-        if (at < now - newest) {
-            continue;
-        }
         double due = at + lag_at(config, parcel_speed(parcel) * k);
         if (due > now) {
             air_add(controller, due, parcel->turns);
@@ -462,12 +597,15 @@ void charge_controller_reading(charge_controller_t *controller, double now_ms, d
             if (!controller->rest_known) {
                 rest_begin(controller, now_ms / 1000.0, weight);
             }
+            if (controller->row_count == 0) {
+                controller->rows_ms = now_ms;
+            }
             if (controller->row_count < CHARGE_ROWS_MAX) {
                 charge_row_t *row = &controller->room->rows[controller->row_count++];
                 row->t_s = (float) ((now_ms - controller->start_ms) / 1000.0);
                 row->weight = (float) weight;
             } else {
-                controller->fit_cut = true;
+                room_cut(controller);
             }
         }
         choose(controller);

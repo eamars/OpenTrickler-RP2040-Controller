@@ -1,6 +1,6 @@
 # ADR-018: a charge that never falls behind its scale
 
-Status: **Open**: approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"); gate 1 closed the same day; gate 2 approved that evening, under way ([progress](progress.md)). Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
+Status: **Open**: approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"); gate 1 closed the same day; gate 2 approved that evening and built by way b on `adr018_gate2`, proven on the Pico W and the ESP32 ([progress](progress.md)); gate 3 to be settled. Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
 
 ## What we want
 

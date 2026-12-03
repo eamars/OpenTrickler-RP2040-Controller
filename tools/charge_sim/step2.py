@@ -41,6 +41,12 @@ KNOWN_TURNS = 0.15          # fine turns shown since the quiet before the throw'
 KNOWN_ROWS = 5
 REST_TURNS = 0.2            # fine turns turned out after the quiet for a throw's own, at rest, to be carried
 FIT_ROUNDS = 4              # the weight a turn and its lags solved together
+# The throw's own weight a turn is fitted on the controller's own clock, never on a reading (ADR-018, gate 2): at each
+# boundary the fit begun at the one before is published and another begun on what is kept then; the next boundary a
+# tenth of the time since the first reading kept away (the fit's work grows with it), at least FIT_LEAST_MS. The C
+# works it out on the ticks between; here it is worked out at once and held (charge_controller.h)
+FIT_LEAST_MS = 100.0
+FIT_SHARE = 0.1
 CARRY_THROWS = 5            # the throws whose own weights a turn are carried (their mean)
 # A starved fine tube (2026-11-26, the owner: fix the failure modes; an empty hopper never ended a throw): once the
 # coarse tube has stopped, each STARVED_TURNS of the fine tube's turns shown must raise the reading by STARVED_SHARE of
@@ -149,7 +155,12 @@ class Step2(LegacyPid):
         self.k = self.carried() if self.before == "last" else None
         if self.before.startswith("given="):
             self.k = float(self.before[6:])
-        self.own = None                 # the throw's own weight a turn, and the turns it is taken over
+        self.air_k = self.k or 0.0      # the weight a turn the air is due at
+        self.own = None                # the throw's own weight a turn, and the turns it is taken over, as published
+        self.fit_next_ms = now_ms + FIT_LEAST_MS
+        self.rows_ms = None             # the first reading kept, when
+        self.fit_begun = False          # a fit begun at the last boundary, its result in fit_pending
+        self.fit_pending = None
         self.held = False
         self.fine_last_forecast_error = None
         self.turned_total = 0.0         # the fine tube's turns turned out in closed parcels
@@ -205,9 +216,9 @@ class Step2(LegacyPid):
 
     def choose(self) -> None:
         """The weight a turn the forecast takes now: the carried one where there is one (`before` "last"), else the
-        throw's own once known; the air's parcels made due again at it."""
-        own = self.fit() if self.rows else None
-        self.own = own
+        throw's own as last published; the air's parcels made due again at it when it changed (unchanged, the air is
+        as the ticks made it at that weight a turn, the same parcels at the same dues)."""
+        own = self.own
         carried = self.carried() if self.before == "last" else None
         k = carried
         if carried is None and own is not None:
@@ -215,6 +226,9 @@ class Step2(LegacyPid):
         if self.before.startswith("given="):
             k = float(self.before[6:])     # an oracle for the study: the rig's own figure, never on a unit
         self.k = k
+        if (k or 0.0) == self.air_k:
+            return
+        self.air_k = k or 0.0
         now = self.last_tick
         self.air = collections.deque()
         self.unseen = 0.0
@@ -267,6 +281,15 @@ class Step2(LegacyPid):
             self.unseen -= self.air.popleft()[1]
         if self.quiet_at is None and not self.coarse_moves and self.backoff_until_ms is None:
             self.quiet_at = now + max(self.lag_seconds) + self.records.settle_s
+        # the throw's own weight a turn on the controller's own clock: the last boundary's fit published, another
+        # begun on what is kept now (the C begins none with a weight a turn carried, which then decides alone)
+        if now_ms >= self.fit_next_ms:
+            if self.fit_begun:
+                self.own = self.fit_pending
+            self.fit_begun = True
+            self.fit_pending = self.fit() if self.rows else None
+            since_rows = now_ms - self.rows_ms if self.rows_ms is not None else 0.0
+            self.fit_next_ms = now_ms + max(FIT_LEAST_MS, FIT_SHARE * since_rows)
         # the stop, the moment the forecast reaches the target, whatever the coarse tube does (main's rule)
         if self.fine_rps > 0.0 and self.reached() and not self.holding(now):
             self._stop()
@@ -331,6 +354,8 @@ class Step2(LegacyPid):
             self.coarse_rps = 0.0
             self.backoff_until_ms = None
         if self.quiet_at is not None and now_ms / 1000.0 >= self.quiet_at:
+            if not self.rows:
+                self.rows_ms = now_ms
             self.rows.append((now_ms / 1000.0, weight))
         self.choose()
         # the stop first, whatever the coarse tube does (main's rule)

@@ -55,3 +55,44 @@ Approved 2026-12-02 with the 10 ms and way a, and the owner's note: the tests do
 | The same at `-O2` | 219 to 234 ms |
 
 The rest is each parcel's own time, speed and lag, worked out again in each round in software doubles (the RP2040 has no floating point): keeping them across the rounds would take 32 KB of heap, and the Pico W has some 16 KB free through a charge. So way a, at its least, is some 23 times the 10 ms bound: **way a does not reach the bound** on the Pico W. As the README says, way b goes back to the owner before it is built.
+
+**Way b approved** (the owner, 2026-12-02: "Approve way b"). As built (`charge_controller.c`, `tools/charge_sim/step2.py` alike):
+- **The fit on the controller's own clock, never on a reading.** At each boundary, at the first tick at or after it, the controller publishes the fit it began at the boundary before (the throw's own weight a turn, or none) and begins another on what is kept then. Published at the boundary, whatever the board's speed: the answers are the same on every board and in the Python, which works the fit out at the boundary and holds it until the next.
+- **The next boundary a tenth of the time since the first reading kept away, at least 0.1 s** (`CHARGE_FIT_LEAST_MS`, `CHARGE_FIT_SHARE`). The fit takes only the parcels that can show from that reading on (one due before it at the slowest lag is shown at no reading the fit counts: the same answers), so its work grows with that time: some 12% of the Pico W's time. A first period of 1 s was tried first and cost the first throw (below); one counted from the coarse tube's quiet was some 0.2 s at the readings' start whatever its floor.
+- **Its work in slices on the ticks:** each tick its share of what is left until the boundary. A fit not done at its boundary is finished there and counted (`stats`' `charge_fit_late`).
+- **A reading does no more than its PID:** the air is made again only when the weight a turn changed (at most once a boundary); unchanged, it is as the ticks made it at that weight a turn (the same parcels at the same dues in the Python).
+- **The same answers, less work** (way a's part, kept): the start's time divided once, the search walked from the last parcel's reading.
+- **c alongside:** the charge's loop blocks a tick on each turn even when behind (`xTaskDelayUntil`'s answer), so the tasks below it always get time.
+
+**The twin** (`tests/step2_sim.py`): `VERDICT PASS`, the C and the Python call for call, every stop the same, speeds within 1e-5 rev/s. The product seeds the weight a turn with step 1's, so its throws take the fit seldom; run with the seed off as well (a scratch driver, not kept), the C and the Python differ only where they differed before way b (run on the code before it alike): a zero slope rounded to a hair above 0 by numpy's `polyfit` and to none by the C's sums (an empty hopper), and the C's room cut past 20 s where the Python has none ("bench slow", whose every throw times out).
+
+**The first throw with nothing carried** (the only throw that takes the fit; the forecast on, the product's settings, the owner's AR2209 profile; a scratch study, not kept), the share of throws past the fine threshold over the target, before way b and after:
+
+| Rig, target | 50 seeds: before | a 1 s period | as built |
+|---|---|---|---|
+| AR2209 night, 10 | 48% | 80% | 50% |
+| AR2209 night, 30 | 46% | 88% | 50% |
+| AR2209 f2, 10 | 28% | 68% | 30% |
+| AR2209 f2, 30 | 28% | 60% | 30% |
+| BM2, 10 | 14% | 6% | 10% |
+| BM2, 30 | 4% | 6% | 6% |
+
+At 200 seeds on the two night rigs, before and as built: 50.5 and 54.0%, 52.5 and 57.5%, 51.5 and 59.0%, 56.0 and 54.0%; the mean error 0.003 to 0.010 higher, the throw 0.2 to 0.4 s shorter. That is what is left of the weight a turn coming 0.1 to 0.2 s later than the reading it is taken from. Only a powder never calibrated, its first throw after a start, with the forecast on (off by default) takes it. The bench's profile throws end before the fit (none known before way b either).
+
+**On the Pico W** (`stats` after a restart for each run, the chosen load pointed live at NewProfile4, every gain 0, the auto-tuner on, the simulated scale; put back after each):
+
+| Scale's rate | Throw | A reading's work, most / mean | A tick, most | Fits late |
+|---|---|---|---|---|
+| 20 a second | `charge 4`, the fine tube alone 2.5 min | 3,044 / 204 us | 3,131 us | 0 |
+| 1 a second (`sim lag 300`) | `charge 30`, 4 min | 7,788 / 273 us | 5,087 us | 0 |
+
+Before way b the same throws took 394 ms a reading. The heap through a charge 15,896 bytes, 120 less than gate 1's run (the controller's new fields). The fine motor fed late 0 to 3 times a run, as before way b (gate 1's runs on the old firmware): the motors' task (priority 10) is above the job task (6). `charge_cycle` passed (30.000 of 30.000); the menu tour differs on the Charge page and the powders' calibration page alone, the load the unit chose since its baseline (AGENTS.md, 2026-11-30). (At 1 a second with `charge 4` the coarse tube's turns between two readings poured past the target at once, and the simulated scale snaps within 0.1 of it with no lag: that throw ended before the fit, a run of the simulation, not the controller.)
+
+**On the ESP32** (its stored Load 1, NewProfile7, the auto-tuner on; a restart before each), the two throws that held it at gate 1:
+
+| Throw | A reading's work, most / mean | A tick, most | The watchdog | The console | The web |
+|---|---|---|---|---|---|
+| `charge 4` on the A&D, empty hopper, 2.5 min | 1,645 / 97 us (gate 1: 212,165) | 6,213 us | never | each command on time | 78 reads, the slowest 108 ms |
+| `charge 30` on the simulated scale, 3.3 min | 1,891 / 104 us (gate 1: 298,055) | 3,648 us | never | each command on time (gate 1: 73 s silent) | 104 reads, the slowest 107 ms |
+
+The ESP32's tick reached 4,599 us before way b as well (gate 1), its other tasks taking the core in the middle of the time taken. The Pico 2 W was not run: the change is the control loop's alone, nothing the boards differ in (AGENTS.md), and the Pico W, the slowest, and the ESP32, the one it held, are proven.
