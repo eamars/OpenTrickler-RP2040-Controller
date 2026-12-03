@@ -1,6 +1,6 @@
 # ADR-019: the G&G's zero made reliable, and the scale left free when nothing needs it
 
-Status: **Draft**, for the owner's approval. Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up ("That's a good idea. I will pick this one", 2026-12-01). Rewritten the same day on the owner's account of the cause (below), which the issue does not describe. Read in the code at `9b74d079` (main).
+Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word; gate 1 under way ([progress](progress.md)). Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up ("That's a good idea. I will pick this one", 2026-12-01), and rewritten the same day on the owner's account of the cause (below), which the issue does not describe. Read in the code at `9b74d079` (main).
 
 ## What we want
 
@@ -68,7 +68,7 @@ All on the Pico W with the G&G read, its jumper settled first. This is applicati
 ## To settle with the owner
 
 1. Gate 3's way: **a** is recommended.
-2. Whether the issue's reporter is asked to try gate 1's image on a JJ100B before it is released (a comment on the issue: the owner's word).
+2. ~~Whether the issue's reporter is asked to try gate 1's image on a JJ100B~~: no (the owner, 2026-12-03: "No need to post").
 3. The issue's first option, calibration sent from the unit (`!q`): it is not proposed here. ADR-010 removed the scale's calibration ("no scale supports that"), but the G&G does list a calibrate command. With gate 3 the scale's own CAL key works whenever nothing reads the weight, and that is the reporter's preferred way.
 
 ## Not in this ADR
