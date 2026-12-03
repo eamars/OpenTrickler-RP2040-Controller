@@ -1,6 +1,6 @@
 # ADR-022: the wait before the precharge, set by the person
 
-Status: **Draft** 2026-12-04, not approved. Written 2026-12-04 at the owner's ask, from [issue #45 of eamars/OpenTrickler](https://github.com/eamars/OpenTrickler/issues/45) (opened 2026-12-03 in the hardware's repository, meant for this one). Read in the code at `3e2c2283` (main) and in the tags.
+Status: **Approved** 2026-12-04, not started (the owner: "Approve, 0–2,000 ms"). Written 2026-12-04 at the owner's ask, from [issue #45 of eamars/OpenTrickler](https://github.com/eamars/OpenTrickler/issues/45) (opened 2026-12-03 in the hardware's repository, meant for this one). Read in the code at `3e2c2283` (main) and in the tags.
 
 ## What we want
 
@@ -9,6 +9,7 @@ Status: **Draft** 2026-12-04, not approved. Written 2026-12-04 at the owner's as
 
 ## Owner's direction
 
+- 2026-12-04, on the draft: "Approve, 0–2,000 ms".
 - 2026-12-04: "I want you to open a new ADR based on https://github.com/eamars/OpenTrickler/issues/45. The author posted the issue in the wrong space. I built a special build for this author before, added 500ms fixed delay before the closure of the the servo gate and the precharge. First i need you to confirm if the feature is already in v2.x. If not, then build an ADR to add an adjustable precharge delay to the system."
 
 ## The issue
@@ -54,9 +55,9 @@ A small change to the charge, asked by a user after the v2.0 beta. It touches th
 - **A unit updated keeps 500:** the PC's `host_test.py` loads a v2.0.1 and a v1.21 charge record and finds 500 ms, the rest as stored.
 - **The real gate, the owner's at the bench:** on the ESP32's controller, its gate set up by ADR-020, powder in the hopper, the precharge on: with the delay at 0 the throw's record (ADR-016, `GET /api/v1/charge/throws`) shows the fall grown by the powder that got past the closing gate; at the default or longer, it does not. Or waived by the owner, with the issue's author asked to try the release.
 
-## Open questions for the owner
+## Settled with the owner
 
-- **The limits:** 0 to 2,000 ms proposed (a hobby servo crosses its travel in some 0.1 to 0.3 s unloaded; 2 s is several times that, and every millisecond more is a slower throw and a longer time the RST button is not read). Or 0 to 5,000, as the precharge's time.
+- **The limits:** 0 to 2,000 ms (2026-12-04: "Approve, 0–2,000 ms"). A hobby servo crosses its travel in some 0.1 to 0.3 s unloaded; 2 s is several times that, and every millisecond more is a slower throw and a longer time the RST button is not read.
 
 ## Not in this ADR
 
