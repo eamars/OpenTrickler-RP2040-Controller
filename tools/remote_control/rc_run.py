@@ -222,6 +222,16 @@ UPDATE_RECEIVING_IDLE_S = 30.0      # update.c: a job that gets no bytes for thi
 SCALE_FRAMES_COARSE_RPS = 5.0
 SCALE_FRAMES_FINE_RPS = 2.0
 SCALE_FRAMES_TEXTS = 5     # the most frequent texts shown per phase, of the frames that did not read as a number
+SCALE_COMMANDS_SETTLE_S = 1.0     # scale_commands (ADR-019): the time after a command for its frames to show it
+SCALE_COMMANDS_QUIET_S = 0.6      # and the quiet before and after a command sent with no asks
+SCALE_COMMANDS_UNITS_MOST = 12    # the most commands sent to put the scale's unit back
+SCALE_ZEROS_READ_S = 0.3          # scale_zeros (ADR-019): `state` read this often, the scale asked throughout
+SCALE_ZEROS_STEADY_N = 8          # readings in a row within SCALE_ZEROS_SPREAD: the weight settled
+SCALE_ZEROS_SPREAD = 0.1          # in the scale's unit
+SCALE_ZEROS_AWAY = 1.0            # a weight this far from zero, at least: the person's weight on or off
+SCALE_ZEROS_ZERO = 0.1            # a reading this near zero (or 2% of the weight): the zero taken
+SCALE_ZEROS_WATCH_S = 12.0        # the zero watched this long: the bench's G&G took 5.1 s once
+SCALE_ZEROS_HAND_WAIT_S = 180.0   # the person's weight waited for this long
 
 # charge_fault (ADR-013)
 CHARGE_FAULT_POLL_S = 0.05     # how often state is read around the fault
@@ -3903,6 +3913,191 @@ class Session:
             if not frames:
                 self.fail(f"scale_frames: {name}: no frame")
 
+    def scale_commands(self, count, command):
+        """
+        Whether a scale that is asked for its readings takes a command (ADR-019, gate 1): `count` commands sent while
+        the reader asks, each at a random point of its 250 ms, then `count` sent in a quiet (the asks stopped, the
+        reply in flight let land, then the command, then one ask for the frame that shows it). The command is the G&G's
+        unit (`!s`), which changes the unit at the end of every frame after it, so each is seen taken or dropped with no
+        hand at the pan. The scale's unit is put back as it was found. A measurement: it fails only when the scale
+        sends no frame or a command fails.
+
+        Args:
+            count: commands sent each way.
+            command: the command, as `scale send` takes it.
+        """
+        import random
+
+        def unit_of(raw):
+            # The text after the number, before the line's end: " GN" on the bench's G&G
+            text = raw.rstrip(b"\r\n")
+            idx = len(text)
+            while idx > 0 and not chr(text[idx - 1]).isdigit():
+                idx -= 1
+            return text[idx:].strip()
+
+        def frames_since(start):
+            frames = []
+            for _, line in self.console.tap_lines[start:]:
+                parts = line.split()
+                if len(parts) > 3:
+                    try:
+                        frames.append(bytes.fromhex(parts[3]))
+                    except ValueError:
+                        pass
+            return frames
+
+        def wait_frame(start, within_s):
+            deadline = time.monotonic() + within_s
+            while time.monotonic() < deadline:
+                frames = frames_since(start)
+                if frames:
+                    return frames
+                time.sleep(0.02)
+            return []
+
+        def ask_once():
+            # One reading asked in a quiet: the unit it shows, or None when the scale answers nothing within a second
+            start = len(self.console.tap_lines)
+            self.send("scale send !p")
+            frames = wait_frame(start, 1.0)
+            return unit_of(frames[-1]) if frames else None
+
+        self.send("scale tap on")
+        self.send("scale ask on")
+        frames = wait_frame(len(self.console.tap_lines), 3.0)
+        if not frames:
+            self.fail("scale_commands: the scale sends no frame while it is asked")
+            self.send("scale tap off")
+            return
+        found_unit = unit_of(frames[-1])
+        self.log.write("rc", f"scale_commands: the scale reads in {found_unit!r}; {count} x {command!r} each way")
+        results = {}
+
+        # While the reader asks: the command at a random point of the asks' 250 ms
+        taken = dropped = silent = 0
+        unit = found_unit
+        for _ in range(count):
+            time.sleep(SCALE_COMMANDS_SETTLE_S + random.uniform(0.0, 0.25))
+            start = len(self.console.tap_lines)
+            self.send(f"scale send {command}")
+            time.sleep(SCALE_COMMANDS_SETTLE_S)
+            frames = frames_since(start)
+            if not frames:
+                silent += 1
+                continue
+            now = unit_of(frames[-1])
+            if now != unit:
+                taken += 1
+            else:
+                dropped += 1
+            unit = now
+        results["asked"] = (taken, dropped, silent)
+
+        # In a quiet: the asks stopped, the reply in flight let land, the command, then one ask
+        self.send("scale ask off")
+        taken = dropped = silent = 0
+        for _ in range(count):
+            time.sleep(SCALE_COMMANDS_QUIET_S)
+            self.send(f"scale send {command}")
+            time.sleep(SCALE_COMMANDS_QUIET_S)
+            now = ask_once()
+            if now is None:
+                time.sleep(SCALE_COMMANDS_QUIET_S)
+                now = ask_once()
+            if now is None:
+                silent += 1
+                continue
+            if now != unit:
+                taken += 1
+            else:
+                dropped += 1
+            unit = now
+        results["quiet"] = (taken, dropped, silent)
+
+        # The scale's unit put back, each command in a quiet and checked
+        for _ in range(SCALE_COMMANDS_UNITS_MOST):
+            if unit == found_unit:
+                break
+            time.sleep(SCALE_COMMANDS_QUIET_S)
+            self.send(f"scale send {command}")
+            time.sleep(SCALE_COMMANDS_QUIET_S)
+            unit = ask_once() or unit
+        self.send("scale ask on")
+        self.send("scale tap off")
+
+        for way, (taken, dropped, silent) in results.items():
+            self.log.write("rc", f"scale_commands: {way}: {taken} taken, {dropped} dropped, {silent} with no frame "
+                                 f"after it, of {count}")
+        if unit != found_unit:
+            self.fail(f"scale_commands: the scale's unit left at {unit!r}, found at {found_unit!r}")
+
+    def scale_zeros(self, host, count):
+        """
+        Whether the unit's zero is taken while the scale is asked (ADR-019, gate 1), with a person at the pan: each time
+        the scale reads zero, they put a weight on or take it off; the unit, once the reading is steady away from zero,
+        sends the API's zero and watches the reading go to zero, or not. The console's `state` is read the whole time,
+        so an asked scale (the G&G) is asked throughout, as during a charge. A zero not taken is counted, and sent again
+        with no hand needed. A measurement: it fails only when no weight is put on within the wait, or a zero is
+        refused.
+
+        Args:
+            host: the unit's address, for the API's zero.
+            count: zeros to count.
+        """
+        unit = unit_api.Unit(host)
+        readings = collections.deque(maxlen=SCALE_ZEROS_STEADY_N)
+
+        def read():
+            state = self.state()
+            try:
+                value = float(state["weight"]) if state else math.nan
+            except ValueError:
+                value = math.nan
+            if not math.isfinite(value):
+                readings.clear()        # the scale's own calibration, or no reading: nothing steady
+            else:
+                readings.append(value)
+            time.sleep(SCALE_ZEROS_READ_S)
+            return value
+
+        def steady_away():
+            if len(readings) < SCALE_ZEROS_STEADY_N:
+                return None
+            settled = max(readings) - min(readings) <= SCALE_ZEROS_SPREAD
+            return readings[-1] if settled and abs(readings[-1]) >= SCALE_ZEROS_AWAY else None
+
+        taken = dropped = 0
+        self.log.write("rc", f"scale_zeros: each time the scale reads 0, put the weight on or take it off; {count} zeros")
+        while taken + dropped < count:
+            deadline = time.monotonic() + SCALE_ZEROS_HAND_WAIT_S
+            before = None
+            while before is None and time.monotonic() < deadline:
+                read()
+                before = steady_away()
+            if before is None:
+                self.fail(f"scale_zeros: no steady weight away from zero within {SCALE_ZEROS_HAND_WAIT_S:.0f} s")
+                break
+            status, reply = unit.request("POST", "scale/zero", {})
+            if status != 200:
+                self.fail(f"scale_zeros: the zero answered {status}: {reply}")
+                break
+            sent = time.monotonic()
+            landed = None
+            while time.monotonic() - sent < SCALE_ZEROS_WATCH_S:
+                value = read()
+                if math.isfinite(value) and abs(value) <= max(SCALE_ZEROS_ZERO, 0.02 * abs(before)):
+                    landed = time.monotonic() - sent
+                    break
+            if landed is None:
+                dropped += 1
+                self.log.write("rc", f"scale_zeros: {before:.3f}: not taken within {SCALE_ZEROS_WATCH_S:.0f} s")
+            else:
+                taken += 1
+                self.log.write("rc", f"scale_zeros: {before:.3f} to zero in {landed:.1f} s")
+            readings.clear()
+        self.log.write("rc", f"scale_zeros: {taken} taken, {dropped} not, of {taken + dropped}")
+
     def pulses(self, assert_elf, hardfault_elf):
         """
         Do the step pulses stop? With the coarse trickler commanded to 1 rev/s: (a) a reset through the probe,
@@ -4895,6 +5090,14 @@ def main():
     frames_parser.add_argument("--handovers", type=int, default=5, help="hand-overs from the simulated scale")
     frames_parser.add_argument("--reboots", type=int, default=2, help="restarts")
     frames_parser.add_argument("--motors", type=float, default=60.0, help="seconds with both motors turning")
+    commands_parser = sub.add_parser("scale_commands",
+                                     help="whether an asked scale takes a command, asked and in a quiet (ADR-019)")
+    commands_parser.add_argument("--count", type=int, default=50, help="commands sent each way")
+    commands_parser.add_argument("--scale-command", default="!s", help="the command, as `scale send` takes it")
+    zeros_parser = sub.add_parser("scale_zeros",
+                                  help="whether the unit's zero is taken while the scale is asked, a hand at the pan")
+    zeros_parser.add_argument("--host", required=True, help="the unit's address, for the API's zero")
+    zeros_parser.add_argument("--count", type=int, default=10, help="zeros to count")
     fault_parser = sub.add_parser("charge_fault", help="a simulated charge with one fault put in partway")
     fault_parser.add_argument("fault", choices=["bad", "quiet", "purge", "none"])
     fault_parser.add_argument("--host", required=True, help="the unit's address")
@@ -5104,6 +5307,10 @@ def run_command(session, args):
                      args.load, args.upload, args.stream, args.throws)
     elif args.command == "scale_frames":
         session.scale_frames(args.idle, args.handovers, args.reboots, args.motors)
+    elif args.command == "scale_commands":
+        session.scale_commands(args.count, args.scale_command)
+    elif args.command == "scale_zeros":
+        session.scale_zeros(args.host, args.count)
     elif args.command == "charge_fault":
         at = args.at if args.at is not None else args.target - 1.0
         session.charge_fault(args.fault, args.host, args.target, at, args.quiet_ms, args.rate, args.purge_speed,

@@ -130,6 +130,25 @@ void scale_tap_set(bool on);
 bool scale_tap_is_on(void);
 
 /**
+ * @brief The remote control's switch of the reader's asks (ADR-019, gate 1): off, a make that is asked for its readings
+ * (the G&G) is asked nothing until it is on again. On from the start; never stored.
+ */
+void scale_set_asking(bool on);
+bool scale_is_asking(void);
+// Whether an asked make is asked now (ADR-019): switched on, and its weight wanted
+bool scale_asks_now(void);
+
+/**
+ * @brief The weight read by a person or their agent (ADR-019, gate 1): wanted for a while after, so a scale that is
+ * asked for its readings (the G&G) is asked again. scale_want_weight() only marks it (the screen: its next draw shows
+ * the reading); scale_read_weight() also waits for a reading asked since, at most within_ms (the API, the console),
+ * and gives NAN when none came. A read that only follows the weight (the event stream, the charge's status) calls
+ * neither: a page left open does not keep the scale asked.
+ */
+void scale_want_weight(void);
+float scale_read_weight(uint32_t within_ms);
+
+/**
  * @brief Faults the remote control puts into the simulated scale (ADR-013); nothing is stored.
  * simulated_scale_set_rate(): readings a second, 1 to 50 (100 ms between readings until set); false if out of range.
  * simulated_scale_send_bad(): its next reading is a frame that did not parse, published as the drivers do.

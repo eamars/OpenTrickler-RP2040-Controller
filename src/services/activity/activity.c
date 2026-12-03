@@ -23,6 +23,9 @@ static volatile bool activity_asked_taken = false;
 static volatile bool activity_stop_asked = false;
 static volatile activity_by_t activity_stop_by = ACTIVITY_BY_BUTTON;
 
+// When a person last did something, or a job ended (ADR-019): the start's tick, 0, until then
+static volatile TickType_t activity_attended_tick = 0;
+
 // The screen's two calls, handed over by the UI; NULL until then
 static const activity_screen_t *activity_screen = NULL;
 
@@ -151,6 +154,8 @@ void activity_job_begin(activity_t job) {
 
 void activity_job_end(void) {
     activity_lock();
+    // The attended time runs from the job's end (ADR-019)
+    activity_attended_tick = xTaskGetTickCount();
     activity_now = ACTIVITY_NONE;
     activity_throw = false;
     activity_stop_asked = false;
@@ -217,6 +222,31 @@ void activity_throw_end(void) {
     activity_lock();
     activity_throw = false;
     activity_unlock();
+}
+
+
+void activity_attend(void) {
+    activity_attended_tick = xTaskGetTickCount();
+}
+
+
+activity_unit_t activity_unit(void) {
+    if (activity_now != ACTIVITY_NONE) {
+        return ACTIVITY_UNIT_BUSY;
+    }
+    // The time since, as a difference of tick counts: right across their wrap
+    TickType_t since = xTaskGetTickCount() - activity_attended_tick;
+    return since < pdMS_TO_TICKS(ACTIVITY_ATTENDED_MS) ? ACTIVITY_UNIT_ATTENDED : ACTIVITY_UNIT_IDLE;
+}
+
+
+const char *activity_unit_name(activity_unit_t unit) {
+    switch (unit) {
+        case ACTIVITY_UNIT_BUSY: return "busy";
+        case ACTIVITY_UNIT_ATTENDED: return "attended";
+        case ACTIVITY_UNIT_IDLE: return "idle";
+    }
+    return "unknown";
 }
 
 

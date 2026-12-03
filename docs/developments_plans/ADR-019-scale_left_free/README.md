@@ -1,78 +1,127 @@
-# ADR-019: the G&G's zero made reliable, and the scale left free when nothing needs it
+# ADR-019: the unit's state (busy, attended, idle), the G&G left free, the LEDs dimmed, and the web's zero
 
-Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word; gate 1 under way ([progress](progress.md)). Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up ("That's a good idea. I will pick this one", 2026-12-01), and rewritten the same day on the owner's account of the cause (below), which the issue does not describe. Read in the code at `9b74d079` (main).
+Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word. **Re-gated the same day** ("Looks good") on gate 1's measurements ([progress](progress.md)): the asks block the scale's own keys, the tare among them, and not the zero the unit sends. Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up (2026-12-01). Read in the code at `c1b32ccf` (main). **Widened the same day** (the owner: "generalize your solution as I think we could utilize the same mechanism for LEDs"; then "I need you to consider state transition too ... Please note those into the ADR, then start working on it"): one state of the unit that each part follows, the scale's asks its first user, the LEDs its second. **Gate 1 built 2026-12-03** ([progress](progress.md)); the owner's real throw opted out on the proof that the throw is unchanged.
 
 ## What we want
 
-- **A zero sent to a G&G lands, every time.** The README lists the G&G's "Zero from the unit" as "✔️ (unreliable)". A strain-gauge scale's zero creeps. A throw then waits for a zero that never comes, and a zero sent from the unit may be lost.
-- **A zero from the web while a throw waits for zero,** as the screen and the API already take one. Today the web's Zero is greyed out the whole time a charge runs.
-- **The scale left alone while nothing needs a weight,** so its own keys work: its tare, its calibration, its unit. Today the G&G is asked four times a second from the start to power-off, and the issue reports that its keys then do nothing. The only way to calibrate it is to switch the unit off.
+- **One state of the unit, busy, attended or idle, that each part follows** (the owner), worked out from what holds the unit, so nothing can be left in the wrong one: the scale's asks first, the LEDs next, other parts later.
+- **The scale's own keys work whenever the unit does not need its weight:** its tare, its calibration, its unit. Today the G&G is asked four times a second from the start to power-off, and its keys do nothing. The only way to calibrate it is to switch the unit off.
+- **Stopping the asks never leaves a task waiting** (the owner): whatever waits for a reading gets one, and never one from before the quiet.
+- **A zero from the web while a throw waits for zero,** as the screen and the API already take one. A strain-gauge scale's zero creeps, a throw then waits for a zero that never comes, and the web's Zero is greyed out the whole time a charge runs.
 
 ## Owner's direction
 
-- 2026-12-03, the cause: "There is a controller design failure in most G&G scales, where if we are keep transmitting !p, or whatever the poll command used to get the scale measurement, will clog up the G&G controller. Causing some command discarded, from both front screen and serial, zero included." And the way: "stop spamming the G&G scale first, perhaps wait for the measurement to stop, then send the zero command, then re-enable the poll. This SHOULD ideally resolve the G&G zero issue". The "unstable" mark is the README's "(unreliable)", in the supported scales' table.
-- 2026-12-01, on the issue: "That's a good idea. I will pick this one and take a look today. This change will only be charged into v2.x branch."
-- ADR-010: the scale's calibration from the unit was removed: "The calibration should be removed as no scale supports that".
-- ADR-002: auto tare (PR #46, issue #45) was dropped.
-- 2026-12-03, the bench's scale: "I'm using G&G JJ223BF, for which isn't idential to the JJ100B the most people uses. so any measurement from my units are for reference only. If possible I don't want to hard code measurement from my unit in the production code. Some margin should always be expected."
-- AGENTS.md, "No unit": a weight is a number alone.
+- 2026-12-03, the state: "I would like to propose the trickler state, idle, or busy. (and maybe other states that can be added later) ... In idle state, the scale poll shall stop, and turn off the LED automatically. Perhaps not a sharp off, but dimed until off ... I want the wifi to be always accessible where possible and if the scale is set to stream mode then just leave it. Perhaps the servo gate can be turned off? Busy state: the current state, everything should be resumed." The agent's answer, taken: three states, derived, never set; the servo gate's pulse left to ADR-020. Then: "I need you to consider state transition too, i.e,. what could cause the state to transit from one state to another."
+- 2026-12-03, re-gated: "Looks good. Also, I think there are code in the code base will wait for certain number of measurements. I want you to make sure that you are stopping the scale without blocking the task due to starving. Also, can you re-read the issue to make sure our solution will address the issue?"
+- 2026-12-03, the test that showed it: "I put a 50g weight on it. And I just pressed the front panel tare key, it beeped but nothing happens. This is the typical zero failure I'm talking."
+- 2026-12-03, the cause: "There is a controller design failure in most G&G scales, where if we are keep transmitting !p ... will clog up the G&G controller. Causing some command discarded, from both front screen and serial, zero included." The README marks the G&G's zero from the unit "(unreliable)".
+- 2026-12-03, the bench's scale: "I'm using G&G JJ223BF, for which isn't idential to the JJ100B the most people uses. so any measurement from my units are for reference only. If possible I don't want to hard code measurement from my unit in the production code. Some margin should always be expected." And: it calibrates itself at any time; "You don't need any special design around it as this unit is not recommended due to the very long measurement lag." C3 stays 6.
+- 2026-12-03: no comment to the issue's reporter ("No need to post").
+- 2026-12-01, on the issue: "That's a good idea. I will pick this one ... This change will only be charged into v2.x branch."
+- ADR-010: the scale's calibration from the unit was removed ("no scale supports that"). ADR-002: auto tare was dropped.
 
 ## Why here
 
-After ADR-018, which is open: one ADR at a time. This ADR touches the scale's reader and the web page, and not the charge's control.
+After ADR-018, which is open at its gate 3: started at the owner's word. This ADR touches the scale's reader, its readers and the web page, and not the charge's control.
 
 ## What we know
 
-- **Who is asked.** Of the makes, only the G&G (`gng_scale.c`) has a `request`: `!p` every `request_ms` = 250 ms, sent by the scale's one reader (`scale_reader.c`) whatever the unit is doing. Every other make streams by itself. v1.21 asked the same way, every 250 ms.
-- **How a zero goes out today.** `scale_ask_zero()` (`scale.c`) is called by whoever asks: the screen, the API or the calibration. It counts the zero, then writes the make's zero (`!t`) at once from that task. `scale_write` holds a mutex, so the bytes of `!t` and `!p` never mix. Nothing, though, keeps `!t` from going out just after a `!p`, while the scale is still answering it. On the owner's account, that is when the scale's controller discards a command.
-- **The zero's count guards the charge.** A charge waiting for zero takes no reading from before a zero, and goes into its pour only with no zero asked since (`charge_mode_wait_for_zero`, under the lock the API's zero takes). The count moves at the ask, so a zero asked holds the pour off from that moment.
-- **The G&G's commands** (`gng_scale.c`, and v1.21's): p a reading, q calibrate, s the unit, t tare, u the backlight. v1.21 had `!q` written (`scalegng_press_cal_key`) and never called it. Only tare (`!t`) is used today, as the make's zero.
-- **What reads a weight when no job runs:** the screen's pages that show one (`menu_nav.c`, `scale_get_current_measurement()`), the web's live weight (`GET /api/v1/scale` and the event stream, which follows the weight), and the console's `state`.
-- **A weight is never stale today.** `scale_get_current_measurement()` gives the last reading, however old. A scale that stops sending leaves its last weight shown (only before the first reading is it NaN). The scale's rhythm (ADR-013, `scale_publish_measurement`) keeps the time between readings, so a long quiet would be counted as one interval. It is a median of 16, so one gap does not move it.
-- **The zero, while a throw waits for zero** (`zeroing`):
-  - the screen offers Zero there (`menu_nav.c`, `JOB_ACTION_ZERO`);
-  - the API takes `POST /api/v1/scale/zero` there to put right a drift, within 5 times `zero_mean_margin` of zero, and refuses beyond that with `409 weight_off_zero` and the weight (api_v1.md, "A zero over the API"; review S3);
-  - the web page disables its Zero whenever a charge runs (`trickler.js`: `$("zero").disabled = running`). Its comment says "the charge zeroes the pan itself", but the charge sends no zero: it waits for the scale to read zero, steady.
-- **The bench:** the Pico W's controller has a G&G JJ223BF on its port, but it was not read at ADR-007's close: "its jumper in doubt" (HANDOVER). The JJ223BF and the issue's JJ100B are both of the JJB series, with one protocol (`manuals/configure_g&g_scales.md`), but they are not the same scale, and most users have the JJ100B. What the JJ223BF shows is a reference, not the figure the firmware is built to (the owner).
+**Measured on the bench's JJ223BF** (a reference, [progress](progress.md)):
+- While the reader asks every 250 ms, the scale's own tare key is not taken ("it beeped but nothing happens"), twice; with the asks stopped it is taken.
+- The unit's zero (`!t`) while the reader asks: taken twice of twice (0.2 s and 5.1 s). The unit command (`!s`): 100 of 100 taken.
+- The JJ223BF calibrates itself now and then (`C-----H` in place of a weight, until it ends); nothing is designed for it.
+
+**Who asks.** Only the G&G has a `request`: `!p` every 250 ms, sent by the scale's one reader (`scale_reader.c`) from the start. Every other make streams by itself and is untouched.
+
+**Who waits for a reading, and how** (read in the code):
+- `scale_block_wait_for_next_measurement(ms)` takes the scale's binary semaphore, given at each reading. Callers: the charge waiting for zero (300 ms each, 10 readings 300 ms apart), the pause's steady readings (`CHARGE_STEADY_SPACING_MS`), the cup's removal and return (200 ms each), the calibration's watches (`CALIBRATION_READING_WAIT_MS`, and its waits of `wait_ms`). Each has a time limit today; given 0 the call waits for ever, and nothing passes 0 now.
+- `scale_take_new_measurement()`, the same semaphore without waiting: the pour's 1 ms loop.
+- **The semaphore keeps one reading's give.** After a quiet, the first wait would take the give of the last reading before the quiet, however old, as a new reading.
+- `scale_get_usual_interval_ms()`: the scale's rhythm, the median of the last 16 gaps between readings (ADR-013). The pour's pause and lost-scale clocks are built from it, and they start at the pour, after the zero's 10 fresh readings. A quiet's gap would be counted as one interval.
+- `scale_get_current_measurement()`: the last reading, however old. Readers: the screen's pages with a weight (the Scale page's reading row, the job screens), the API's `GET /api/v1/scale` (the set-up's scale step reads it every 700 ms: "a weight that moves as you touch the pan shows the scale talks"), the charge's status (the Trickler page's weight, through the event stream), the event stream's change test (every tick while a client follows it), and the console's `state`.
+
+**The zero while a throw waits for zero:** the screen offers Zero there; the API takes it to put right a drift, within 5 times `zero_mean_margin`, refusing beyond with `409 weight_off_zero`; the web page disables its Zero whenever a charge runs (`trickler.js`).
 
 ## What we do
 
-**Gate 1: the reader owns the line, and the zero is sent in a quiet.** First reproduced on the bench's G&G, a weight on the pan, 50 zeros each way, counting the zeros the scale did not take:
-1. today's code, the poll running;
-2. the poll stopped by hand.
+### The unit's state
 
-If the second loses none and the first does, the owner's account holds, and the gate is built: every command to a scale that is asked goes through its reader, which:
-- stops asking;
-- waits for the reply to the last `!p` to end, at most two poll intervals;
-- leaves a quiet gap, then sends `!t`;
-- holds the poll while the scale tares, then asks again.
+Three states, worked out from what holds the unit at that moment; no task sets one, so none can be left set. Nothing of it is stored: a restart starts attended.
 
-**No figure of the bench's scale is built in** (the owner). Each wait follows what the scale shows on the line where it can: the last reply is waited for by its frame's end, not by a time. Where only a time will do (the quiet gap, the hold while the scale tares), it is set from what the scale's own rhythm says or with a wide margin over what the JJ223BF needs, and the code says which. The JJ223BF's figures go into the progress as a reference. The zero is still counted at the ask, so a charge's pour is held off from that moment as today. The reply in flight when the zero was asked is dropped, so a charge takes no reading from before the tare lands. A make that streams sends its zero at once, as today. If zeros are still lost with the gap, no retry is added on top: the account is looked at again first.
+| State | When | What follows it |
+|---|---|---|
+| **Busy** | a job runs: a charge (with its fault until acknowledged), a purge, a calibration, an update's upload, download or install | the scale asked; the LEDs as today; the motors enabled (as today: only a job enables them) |
+| **Attended** | no job, and a person has done something at the unit or over the network within the attended time | the scale asked only while its weight is wanted (gate 1); the LEDs as today |
+| **Idle** | no job, and nothing for the attended time | the scale not asked (an asked make only); the LEDs dimmed until off (gate 2) |
 
-**Gate 2: the web's Zero while a throw waits for zero.** The page's Zero is enabled in `zeroing`, as on the screen. It is disabled while a throw pours and while the unit waits for the cup, where a zero would start a throw on a bare pan. The API's rule and its refusal stay as they are, and the page shows the refusal's words (a creep past the band: "zero at the unit"). The web only. Nothing in the firmware's C changes. After gate 1, because on a G&G it is one more zero to lose until then.
+Wi-Fi, the web and the console stay up in every state. A scale that streams is never asked, so no state changes it. The servo gate's pulse is not cut here: an unpowered shutter can be knocked, and the first pulse then snaps it back; that is ADR-020's, where a gate is first fitted and watched.
 
-**Gate 3: the scale asked only while a weight is wanted.** First looked at on the bench's G&G, as a reference: which of its keys answer at today's 250 ms, and which with no asks at all; and how long its first reading takes after a quiet. The way chosen depends on none of these figures. Then, by one of these ways (the owner's word):
-- **a. Wanted by a reader** (recommended). The scale is asked while a job runs (a charge, a purge, a calibration) and for 5 s after anything reads a weight (the screen's page, the web's live weight, the API, the console). Otherwise it is not asked. A weight not asked for longer than that reads as none: `null` in the API and "?" on the screen, as a scale that is not known reads. A quiet is not counted in the scale's rhythm. The scale is free whenever nobody watches its weight. Cost: a web page left open on the live weight keeps the scale asked. The page says so beside the weight ("the scale is read while this page is open").
-- **b. Only during a job:** the reporter's third option. It is simpler, but with a G&G no weight shows on the web or the screen until a charge starts.
-- **c. A person lets the scale go:** a row "Free the scale" for a time. A feature to find and remember, and no weight meanwhile.
+**What moves it** (the attended time: 5 minutes in gate 1, the person's setting from gate 2):
 
-The asking rate stays 250 ms while the scale is asked. During a charge the scale's own keys stay as clogged as today: its zero comes from the unit then, by gates 1 and 2.
+| From | To | Caused by |
+|---|---|---|
+| any | busy | a job begins, however asked: at the screen, over the API, from the console |
+| busy | attended | the job ends: done, stopped, or its fault acknowledged. The attended time runs from its end |
+| attended, idle | attended | a person at the unit: a turn or a press of the knob, the reset button (the console's `press` and the web's mirror of the screen are presses too) |
+| attended, idle | attended | a write over the network that the server takes: a POST, PATCH, PUT or DELETE past the PIN's guard (an agent's hello among them) |
+| attended, idle | attended | a fault the unit finds while no job runs: a motor driver found not OK by its read each second |
+| attended | idle | the attended time passed with none of the above |
+| (start) | attended | the unit starts: someone has just turned it on. The time runs from the start |
+
+**What does not move it:** a read over the network (a GET, the event stream, a page left open), the update's poll, the Wi-Fi joining or leaving, the scale's frames, the console's reads (`state`, `stats`). An agent reading the unit, or a web page left open, does not keep it lit. **An explicit read of the weight** (`GET /api/v1/scale`, `state`, a screen showing the weight) wants the scale's weight (gate 1) but is no person's attention.
+
+### Gate 1: the state, and the G&G asked only while busy or its weight is wanted (Built)
+
+- **The state** in `activity` (which holds the job already, and requires only FreeRTOS): busy from its job, attended from the last time a cause above was marked (`activity_attend()`, from any task: a tick count, no lock, no queue), idle otherwise. The causes are wired where they happen: the menu's input, the HTTP server's write past the PIN's guard, the motors' read finding a driver not OK, a job's end, the start. The console's `state` gives it (`unit=busy|attended|idle`).
+- **The scale's want**, all in the scale's module, so no reader or waiter changes:
+  - A wait for a reading (`scale_block_wait_for_next_measurement`, `scale_take_new_measurement`) wants the weight while it waits, and an explicit read wants it for 5 s after. A busy unit always asks.
+  - The event stream's change test and the charge's status (the Trickler page's weight) read the weight without wanting it: a page left open does not block the scale's keys, the issue's own complaint.
+  - **No waiter starved:** a waiter marks its want before it blocks; the reader, with no asks to make, looks at the want every 20 ms in place of its 1 s wait for a byte. The semaphore's give is taken away when the asks stop, so "the next reading" is always one asked after the want. A wait given no time limit is woken the same way.
+  - The first reading after a quiet comes one ask later, as any reading does; the gap is not counted in the scale's rhythm.
+  - A weight not asked for reads as none: `null` in the API, "no reading" on the screen, as a scale that sends nothing reads. The G&G shows its own on its display meanwhile.
+  - **An explicit read after a quiet** (the API's `GET /api/v1/scale`, the console's `state`) waits for one reading asked since, at most 1 s, counting readings rather than taking the waits' semaphore, so it never takes a job's reading; the screen's row only marks its want and shows the reading at its next draw. A read with no quiet before it does not wait.
+  - No figure of the bench's scale is built in: the 5 s is a hold for a person's reads, and the asks stay 250 ms.
+- The console's `scale ask off` stays, for a test: the asks stopped whatever is wanted, until `scale ask on`.
+
+### Gate 2: the LEDs dimmed when idle
+
+- A brightness the LEDs' code applies over whatever colours are current, never colours sent to dim them: waking puts back what the colours are now, by construction (ADR-007 met a network LED left dark by a dropped command). Dimmed over a few seconds, not cut; back at once on waking.
+- **The first touch only wakes:** a turn or a press on a unit whose LEDs are dimmed lights it and does nothing else, as a press ends an agent's hello today. The reset button still stops a job (none runs while idle).
+- **A setting:** "Dim when idle: after N minutes, or never", the attended time, in the display's or the LEDs' record: a field appended, the EEPROM's rules (AGENTS.md). Its default is the owner's word.
+
+### Gate 3: the web's Zero while a throw waits for zero
+
+Enabled in `zeroing`, as on the screen; disabled while a throw pours and while the unit waits for the cup (a zero there would start a throw on a bare pan). The API's rule stays, and the page shows its refusal ("zero at the unit"). The web only.
+
+**Dropped:** the zero sent in a quiet (the first gate 1). No serial zero was lost through the asks; it comes back only if one is. The README's "(unreliable)" comes off once gate 1's proof counts the unit's zero.
+
+## The issue, point by point
+
+| The issue | What answers it |
+|---|---|
+| `!p` is sent from power-on, "even when the readings are not needed" (the scale's LED blinking) | Gate 1: no asks while nothing wants the weight |
+| The scale's keys (tare, calibration, unit) do nothing while it is asked | Gate 1, whenever no job runs and no person reads the weight at the unit, in the API or on the console; the Trickler page left open no longer holds it |
+| 1) No way to calibrate the scale while the unit is on | Gate 1: the scale's own CAL key at an idle unit. Mid-session: end the charge, then calibrate at the scale. The unit sends no calibration (`!q`): the scale's key does it |
+| 2) A throw waits for a zero that crept away, and the scale's tare does not work | During a charge the asks must run, so the scale's key stays blocked; the unit's zero goes through them: the screen's Zero (today) and the web's (gate 3). A creep past the API's band is refused on the web with "zero at the unit"; the screen's Zero takes it |
+| The web's Zero is greyed out while the charge waits for zero ("potentially a bug?") | Gate 3 |
 
 ## How the unit shows it works
 
-All on the Pico W with the G&G read, its jumper settled first. This is application-layer work, so one unit is enough (AGENTS.md).
-- **Gate 1:** the 50 zeros with the gate built, none lost; and 50 more with the gap and the hold cut to half, none lost either, so the margin is at least twice what this scale needs. A charge on the G&G zeroed from the screen while it waits for zero, then thrown for real by the owner. The README's "(unreliable)" removed in the same branch. On the simulated scale and the A&D: `charge_cycle` passes, and the A&D's zero and frames are as today's (`scale_frames`).
-- **Gate 2:** on the stand-in (`tests/web_test.py`), the page's Zero enabled in `zeroing` and disabled while pouring and waiting for the cup. On the unit, a drift put right from the web while a throw waits for zero, and the throw starts. A drift past the band is refused, with the page showing the refusal.
-- **Gate 3:** at the idle main menu, the scale's own tare, calibration and unit keys work (the owner's hands). The web's live weight shows within a second of opening the page. A charge on the G&G reads as today (`scale_frames`). `menu_tour --compare` and `api_check` pass.
-
-## To settle with the owner
-
-1. Gate 3's way: **a** is recommended.
-2. ~~Whether the issue's reporter is asked to try gate 1's image on a JJ100B~~: no (the owner, 2026-12-03: "No need to post").
-3. The issue's first option, calibration sent from the unit (`!q`): it is not proposed here. ADR-010 removed the scale's calibration ("no scale supports that"), but the G&G does list a calibrate command. With gate 3 the scale's own CAL key works whenever nothing reads the weight, and that is the reporter's preferred way.
+All on the Pico W with the G&G read. This is application-layer work, so one unit is enough (AGENTS.md).
+- **Gate 1:**
+  - The state through each transition above, read from `state`: a charge (busy), its end (attended), 5 minutes untouched (idle), a knob turn, a write over the network, a restart (attended); a GET, the event stream and an open page leaving it idle.
+  - At the idle main menu, with the web's Trickler page open, the scale's own tare, CAL and unit keys work (the owner's hand).
+  - The set-up's scale step and Settings › Scale show the weight live; it reads none 5 s after they close.
+  - A charge on the G&G: its zero waited for and found from fresh readings, every reading's rhythm as today's (`scale_frames`), the owner's real throw.
+  - 10 zeros from the unit during a charge's wait for zero, each counted from the reading with the owner's weight put on or taken off: all taken, and the README's "(unreliable)" removed.
+  - On the simulated scale and the A&D: `charge_cycle`, `menu_tour --compare` and `api_check` pass, and the A&D's frames are as today's.
+- **Gate 2:** the LEDs dimmed after the attended time and lit again by each cause above; the first touch only wakes (`reach` and `menu_tour` pass); a charge's colours never dimmed; the setting stored and read back across a restart, an earlier version's record read (`tests/host_test.py`, `tests/release_records.py`).
+- **Gate 3:** on the stand-in (`tests/web_test.py`), the page's Zero enabled in `zeroing` and disabled while pouring and waiting for the cup. On the unit, a drift put right from the web while a throw waits for zero, and the throw starts; one past the band refused, with the page's words.
 
 ## Not in this ADR
 
 - An automatic tare when the zero creeps: auto tare was dropped by ADR-002.
-- A zero over the API past its band: the API's rule (review S3) stands. Past it, a person zeroes at the unit.
-- A slower poll during a charge: the charge's period is not tied to the scale's (ADR-018), but a slower G&G would read a throw later.
+- A zero over the API past its band: the API's rule (review S3) stands.
+- Anything for the JJ223BF's own calibration (the owner).
+- The servo gate's pulse cut while idle: ADR-020.
+- The asks' rate during a charge: a slower G&G would read a throw later.

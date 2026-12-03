@@ -339,6 +339,9 @@ void menu_task(void *p) {
         // A hello ends at a press, and the press does nothing else: the person did not see the page under it. But
         // over a job the reset button still stops it
         bool pressed = event != BUTTON_NO_EVENT && event != MENU_WAKE && event != MENU_REMOTE_SCREEN;
+        if (pressed) {
+            activity_attend();      // a person at the unit (ADR-019)
+        }
         if (menu_visiting && (pressed || goto_asked)) {
             menu_visit_end();
             bool stop = event == BUTTON_RST_PRESSED && menu_nav_in_job();

@@ -3,6 +3,7 @@
     sleeps until a byte comes (chip_serial_read_within), so a frame is published as it ends, not at the next poll.
 */
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "chip.h"
@@ -13,9 +14,33 @@
 
 // The longest wait for a byte when nothing is to be asked of the scale: the reader then only waits again
 #define SCALE_READER_WAIT_US 1000000u
+// With an asked make's asks stopped (ADR-019): how often the reader looks whether the weight is wanted again
+#define SCALE_READER_QUIET_LOOK_US 20000u
 
 // Asked from another task while the reader stands suspended; taken by the reader
 static volatile bool scale_reader_restart_asked = false;
+
+// Whether a make that is asked for its readings is asked (ADR-019, gate 1): the console's `scale ask off` stops it
+static volatile bool scale_reader_asking = true;
+
+
+void scale_reader_set_asking(bool on) {
+    scale_reader_asking = on;
+}
+
+
+bool scale_reader_is_asking(void) {
+    return scale_reader_asking;
+}
+
+
+// Whether the reader asks now (ADR-019): written by the reader alone
+static volatile bool scale_reader_asks = true;
+
+
+bool scale_reader_asks_now(void) {
+    return scale_reader_asks;
+}
 
 
 void scale_reader_restart(void) {
@@ -27,7 +52,10 @@ void scale_reader_restart(void) {
 static void scale_reader_publish(void *context, const char *frame, size_t len, float weight) {
     (void) context;
     scale_tap_frame((const uint8_t *) frame, len, weight);
-    scale_publish_measurement(weight);
+    // A frame while an asked make's asks are stopped answers an ask from before the quiet: not a reading (ADR-019)
+    if (scale_reader_asks) {
+        scale_publish_measurement(weight);
+    }
 }
 
 
@@ -51,11 +79,28 @@ void scale_reader_task(void *p) {
         uint32_t wait_us = SCALE_READER_WAIT_US;
         if (make->request != NULL) {
             uint64_t now_us = chip_time_us();
-            if (now_us >= next_request_us) {
-                scale_write(make->request, strlen(make->request));
-                next_request_us = now_us + (uint64_t) make->request_ms * 1000u;
+            // Asked only while the weight is wanted (ADR-019): stopped, nothing from before the quiet is kept, and
+            // the reader looks again soon; begun again, the first ask goes at once
+            bool asks = scale_reader_asking && scale_weight_wanted();
+            if (asks != scale_reader_asks) {
+                scale_reader_asks = asks;
+                if (asks) {
+                    next_request_us = now_us;
+                }
+                else {
+                    scale_asks_stop();
+                }
             }
-            wait_us = (uint32_t) (next_request_us - now_us);
+            if (asks) {
+                if (now_us >= next_request_us) {
+                    scale_write(make->request, strlen(make->request));
+                    next_request_us = now_us + (uint64_t) make->request_ms * 1000u;
+                }
+                wait_us = (uint32_t) (next_request_us - now_us);
+            }
+            else {
+                wait_us = SCALE_READER_QUIET_LOOK_US;
+            }
         }
 
         int got = chip_serial_read_within(SCALE_UART, wait_us);

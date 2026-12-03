@@ -35,7 +35,7 @@ This is the firmware for the controller of the [OpenTrickler](https://github.com
 |---|---|---|---|
 | A&D FX-i series (standard format) | ✔️ | ✔️ | **19200** baud, 8N1 |
 | Steinberg SBS | ✔️ | ❌ | 9600 baud, 8N1 |
-| G&G JJ / JJB series | ✔️ | ✔️ (unreliable) | 9600 baud, 8N1 |
+| G&G JJ / JJB series | ✔️ | ✔️ | 9600 baud, 8N1 |
 | U.S. Solid JFDBS | ✔️ | ❌ | 9600 baud, 8N1 |
 | JM Science | ✔️ | ❌ | 9600 baud, 8N1 |
 | Creedmoor Sports | ✔️ | ❌ | 9600 baud, 8N1 |

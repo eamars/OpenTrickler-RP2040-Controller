@@ -1223,12 +1223,16 @@ static void api_v1_get_events_stream(const http_server_request_t *request, http_
 
 // --- The scale
 
+// The longest a read of the weight waits for a reading asked since (ADR-019): an asked scale's first ask, and its answer
+#define API_V1_SCALE_READ_MS 1000u
+
 static void reply_scale(http_server_reply_t *reply, int status) {
     size_t room;
     char *out = http_server_reply_buffer(reply, &room);
     size_t len = 0;
     http_json_raw(out, room, &len, "{\"weight\":");
-    http_json_number(out, room, &len, scale_get_current_measurement(), 6);
+    // A read of the weight: an asked scale (the G&G) is asked again, and its reading waited for (ADR-019, gate 1)
+    http_json_number(out, room, &len, scale_read_weight(API_V1_SCALE_READ_MS), 6);
     http_json_raw(out, room, &len, ",\"driver\":");
     if (scale_reads()) {
         http_json_string(out, room, &len, scale_driver_api_name(scale_get_running_driver()));

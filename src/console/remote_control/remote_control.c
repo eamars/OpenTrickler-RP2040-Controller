@@ -69,9 +69,9 @@ static bool remote_control_state(const char *args, char *reply, size_t reply_siz
     // The profile's name is stored without a terminator: print it by its length
     snprintf(reply, reply_size,
              "@ok state charge=%d weight=%.3f target=%.3f scale=\"%s\" ver=%s vcs=%s build=%s board=%s id=%s "
-             "up=%lu profile=\"%.*s\" form=%d sim=%d coarse=%.3f fine=%.3f drivers=%s,%s",
+             "up=%lu profile=\"%.*s\" form=%d sim=%d coarse=%.3f fine=%.3f drivers=%s,%s unit=%s",
              (int) charge_mode_get_state(),
-             scale_get_current_measurement(),
+             scale_read_weight(1000),           // a read of the weight (ADR-019): an asked scale asked again
              charge_mode_get_throw_target(),
              get_scale_driver_string(),
              version_string, vcs_hash, build_type,
@@ -84,7 +84,8 @@ static bool remote_control_state(const char *args, char *reply, size_t reply_siz
              motor_get_velocity(SELECT_COARSE_TRICKLER_MOTOR),
              motor_get_velocity(SELECT_FINE_TRICKLER_MOTOR),
              motor_driver_get_status_string(SELECT_COARSE_TRICKLER_MOTOR),
-             motor_driver_get_status_string(SELECT_FINE_TRICKLER_MOTOR));
+             motor_driver_get_status_string(SELECT_FINE_TRICKLER_MOTOR),
+             activity_unit_name(activity_unit()));
     return true;
 }
 
@@ -227,7 +228,11 @@ static bool remote_control_sim(const char *args, char *reply, size_t reply_size,
 }
 
 
-// scale tap on|off: the A&D driver copies each frame to the console as "@sf" lines (ADR-013); never stored
+/*
+    scale tap on|off: each frame copied to the console as "@sf" lines (ADR-013). scale ask on|off: the reader's asks of a
+    make that is asked for its readings (ADR-019, gate 1). scale send <command>: the command written to the scale at
+    once, CR LF added, as a zero is written today (ADR-019, gate 1). None of it stored
+*/
 static bool remote_control_scale(const char *args, char *reply, size_t reply_size, remote_control_write_fn write,
                                  void *write_ctx) {
     if (strcmp(args, "tap on") == 0) {
@@ -236,12 +241,28 @@ static bool remote_control_scale(const char *args, char *reply, size_t reply_siz
     else if (strcmp(args, "tap off") == 0) {
         scale_tap_set(false);
     }
+    else if (strcmp(args, "ask on") == 0) {
+        scale_set_asking(true);
+    }
+    else if (strcmp(args, "ask off") == 0) {
+        scale_set_asking(false);
+    }
+    else if (strncmp(args, "send ", 5) == 0 && args[5] != '\0') {
+        char command[32];
+        int len = snprintf(command, sizeof(command), "%s\r\n", args + 5);
+        if (len < 0 || (size_t) len >= sizeof(command)) {
+            snprintf(reply, reply_size, "@err usage: scale send <a command of at most 29 characters>");
+            return false;
+        }
+        scale_write(command, (size_t) len);
+    }
     else if (*args != '\0') {
-        snprintf(reply, reply_size, "@err usage: scale [tap on|tap off]");
+        snprintf(reply, reply_size, "@err usage: scale [tap on|tap off|ask on|ask off|send <command>]");
         return false;
     }
 
-    snprintf(reply, reply_size, "@ok scale tap=%d scale=\"%s\"", scale_tap_is_on() ? 1 : 0, get_scale_driver_string());
+    snprintf(reply, reply_size, "@ok scale tap=%d ask=%d asks=%d scale=\"%s\"", scale_tap_is_on() ? 1 : 0,
+             scale_is_asking() ? 1 : 0, scale_asks_now() ? 1 : 0, get_scale_driver_string());
     return true;
 }
 

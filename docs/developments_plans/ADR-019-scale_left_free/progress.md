@@ -7,3 +7,43 @@ Approved 2026-12-03 ("Yes you shall start working on the ADR-019"). The bench: t
 **How a dropped command is counted, hands-free.** A zero is seen only when the pan reads off zero before it, which takes a hand at the pan for each one. The G&G's unit command (`!s`) changes the unit in every frame it sends after it (its last three characters before CR LF: " GN" on the bench), so the unit sees by itself whether each command was taken. So the reproduction counts `!s` taken and dropped, 50 with the poll running and 50 with it stopped; the zero itself is checked with the owner's hand at the end. The scale's unit is put back to GN after.
 
 What the reproduction needs, built first: the console's `scale ask off|on` (the reader's poll stopped and started again, never stored) and `scale send <text>` (one command to the scale, CR LF added), and `rc_run.py`'s count.
+
+**The tools, built 2026-12-03** (`adr019_gate1`): the console's `scale ask on|off` and `scale send <command>` (`remote_control.c`; the reader's switch in `scale_reader.c`, given by `scale.h`), and `rc_run.py scale_commands [--count n] [--scale-command c]`. Flashed by the probe onto the Pico W (2.0.1-5-dirty). The JJ223BF's `!s` steps its unit around GN, ozt, ct, mg, g, oz, dwt and back to GN, each step seen in the next frame.
+
+**First count, 21:00, 50 `!s` each way:**
+- **Asked** (the poll at 250 ms, each `!s` at a random point of it): **50 taken, 0 dropped.**
+- **In a quiet** (the poll stopped, 0.6 s before the command and after it, then one `!p`): the first 18 taken; then at the 19th the scale's frames read `--C.AL--`, then `C--.---F`, then `C--.---H oz` for the rest: 21 taken and 29 "dropped", all of them in that state. The scale was still sending `C--.---H oz` a minute later, read as no number. Whether the scale began its calibration by itself or by a hand at it is the owner's to say; the run sent only `!s` and `!p`.
+- So on this scale and this command, asking every 250 ms dropped nothing. The zero (`!t`) is not yet counted.
+
+**Second count, 21:03, 50 `!s` each way:** asked, **50 taken, 0 dropped**; in a quiet, 36 taken and 14 not, the scale again going into its calibration part-way (`C-----F  mg`, then `C-----H`), 41 s into the quiet (the first count: 23 s). **The owner: "I didn't touch it"; the JJ223BF calibrates itself and "may enter the calibration at any time. You don't need any special design around it as this unit is not recommended due to the very long measurement lag."** So nothing is built for it.
+
+**What the two counts say:** 100 of 100 `!s` taken while the reader asked every 250 ms; every `!s` sent in a quiet before the scale's own calibration taken (18 and the rest of the second's before it). The owner's account, commands dropped while the scale is asked, is not shown on this scale with this command. Seen, not designed for: both calibrations began in a quiet, none in some 220 s asked.
+
+**The zero, with the owner's 50 g on the pan, 21:14 to 21:19** (the owner: "I don't think your previous test is actually testing the real stuff"; the unit command, `!s`, is not what fails):
+- **The scale's own tare key while the reader asks every 250 ms: not taken,** twice (the owner: "it beeped but nothing happens"; then with the weight off, "tare is not responding").
+- **The scale's own tare key with the asks stopped (`scale ask off`): taken** (the owner: "display went to 0. The tare is responsive now"); the reading 0.00 when the asks began again.
+- **The unit's zero (`!t`) while the reader asks: taken, twice of twice:** 771.56 to 0.00 in 0.22 s; -771.58 to 0.00 in 5.1 s.
+
+So on this scale the asks block the scale's keys, the tare among them, and not the zero the unit sends. Two serial zeros are few; none was lost.
+
+## Gate 1 built (re-gated): the unit's state, and the G&G asked only while its weight is wanted
+
+**Gate 1 closed 2026-12-03**, shown on the Pico W with the G&G as below. Not run: the A&D's frames (the A&D is a scale not asked: the reader's path for it is v2.0.1's, its asking switch on from the start and never turned), the motors' phase of `scale_frames` (its most pour past the cup's), and the set-up's scale step on the screen (the web's reads through `scale_read_weight`, which `api_check` ran).
+
+Built 2026-12-03 on `adr019_gate1` (`f274915b`, then `ac63ac23` for `rc_run.py scale_zeros`), flashed by the probe onto the Pico W (2.0.1-10-dirty). `tools/module_graph.py` and `tests/host_test.py` end `VERDICT PASS`.
+
+On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
+- **The quiet:** asked for the first 5 s after the start, then `asks=0` and no frame on the line. An explicit read (`state`) began the asks again and had a reading asked since in 0.22 s; the asks stopped 6 s after the last read.
+- **What does not hold it:** the event stream followed for 14 s and three GETs (`system`, `charge`, `network`): the asks stayed stopped, the stream's weight `null`.
+- **The state:** `idle` after 5 minutes with no person's cause (the console's reads are none); `attended` after a write (an agent's hello); `busy` through a charge on the real G&G (`asks=1` throughout), `attended` after its stop. The load's target put back after (`saved=true`).
+- `charge_cycle` passed (30.000 of 30.000); `menu_tour` differs only on the Charge page and Calibration › Powder, each byte for byte the v2.0.1 tour's (the load the unit chose).
+- **The scale's keys at an idle unit with the web's Trickler page open: they respond** (the owner, 21:53: "Keys respond").
+- **The unit's zero while the scale is asked** (`rc_run.py scale_zeros --count 10`, the owner's 50 g put on and taken off, `state` read every 0.3 s throughout): 10 taken, 0 not, each in 0.6 to 1.0 s but one in 3.5 s; `VERDICT PASS`.
+- `api_check` passed (21:58, the local OTA server up): 48 paths read twice as the schema says, 47 of 47 actions called, the restart's boot new. Its cup check had first refused it on a drop the JJ223BF's own calibration made in the reading (0.00 to -3122.15, nothing poured); the owner's word cleared it ("Yes, cup is empty").
+- **The state's transitions, 21:59 to 22:05** (one console session, nothing else on the unit): `attended` 47 s after `api_check`'s restart; `idle` 5.5 minutes later with `asks=0`, and a read then had a fresh reading in 0.19 s; `attended` after one knob turn.
+- **Settings › Scale:** opened at an idle unit (`asks=0`), its Reading row says "no reading" at its first draw and the weight 2 s later (`asks=1`); closed, `asks=0` 7 s later.
+- **The rhythm while asked** (`scale_frames --idle 60`, the Scale page open): 239 frames in 60 s, all numbers, one for each ask at the driver's 250 ms; between them 160 or 320 ms (the scale's own tick), as v2.0.1's at 20:49 (9 of 160, 10 of 320, 1 of 319). The reader's asks while asking are v2.0.1's code unchanged. The motors' phase was not run: its most pour, 2,940 gr, is past the cup's 600, and gate 1 changes nothing of the motors.
+- **A charge begun in the quiet** (22:20, the hopper empty): `asks=0` before it, `asks=1` and `busy` a second after its start, its zero found from 10 fresh readings and the pour begun 2.7 s after its start (the least 10 readings take); stopped, `attended`. Poured 0.0.
+- **The owner's real throw on the G&G: opted out** (the owner, 2026-12-03: "I'd like to opt out the powder throw for this change, if you can prove the throw part is unchanged"). Shown from the diff against v2.0.1: the charge is busy from `activity_job_begin` before its first use of the scale to `activity_job_end` after its last, so the weight is wanted and the reader asks throughout and the quiet's stop never runs within it; the asks, the frame's path to a reading and the pour's reads are v2.0.1's code, the waits given only a count and a tick that change nothing they return; the rhythm is v2.0.1's (above). What differs is a charge's start in the quiet, shown above.
+- **The scale's zero, the bench's JJ223BF:** at 22:17 to 22:18 it took no zero, the unit's or with its asks kept on, its frames all `-50.001 g`; the owner set it right at its own tare key (22:19). The scale's, not the quiet's: the zero is written at once whether the scale is asked or not (`scale_ask_zero`).
+- The JJ223BF calibrated itself a third time, again in a quiet, and stayed at `C----.-H` with the owner's 50 g on the pan until the owner set it right; nothing is designed for it (the owner).

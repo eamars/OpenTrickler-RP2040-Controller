@@ -21,6 +21,7 @@
 #include "lwip/sockets.h"
 #include "lwip/errno.h"
 
+#include "activity.h"
 #include "http_server.h"
 
 // On the Pico, lwIP is built with an errno of its own (LWIP_PROVIDE_ERRNO, set by the SDK's cyw43_arch_lwip): its
@@ -901,6 +902,7 @@ static bool slot_admit(slot_t *slot, http_server_reply_t *reply) {
             }
         }
         server_last_write_us = chip_time_us();
+        activity_attend();          // a person, or their agent, over the network (ADR-019)
     }
     return true;
 }

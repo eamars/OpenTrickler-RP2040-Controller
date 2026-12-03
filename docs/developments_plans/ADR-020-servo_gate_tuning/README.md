@@ -59,4 +59,4 @@ Read in `servo_gate.c`, `menu_nav.c` and the portal.
 ## Not in this ADR
 
 - How the charge uses the gate (`coarse_stop_gate_ratio`, the order of close and precharge): the charge's, unchanged.
-- Cutting the pulse when the gate is at rest: worth weighing once gates are in use, not built here.
+- Cutting the pulse when the gate is at rest: handed here by ADR-019 (the owner asked "Perhaps the servo gate can be turned off?" while the unit is idle), to be weighed with a gate fitted: an unpowered shutter can be knocked, and the first pulse then snaps it back. Not built in this ADR's gates as proposed.
