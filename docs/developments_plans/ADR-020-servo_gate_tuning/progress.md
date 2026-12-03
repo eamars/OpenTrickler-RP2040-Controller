@@ -71,3 +71,5 @@ The owner: "Approve." (the order of the gates, README). Gate 1's plan, the READM
 ## 2026-12-04: gate 3's design drafted
 
 At the owner's word: "Yes, draft it". Read in the code at `6096688e`, nothing changed, no unit. The calibration's steps are said in three places: `calibration.c` (which answer each step takes), the menu (`screen_calibration`, `calibration_answer_label`, `calibration_left_label`, `calibration_key`) and the web (`jobCard`), the web in words of its own; its result's lines twice, labelled differently; its result's scroll by code of its own beside the notes pages'. `GET /api/v1/calibration` is described in api_v1.md and not in the assistant's guide. The design is in the README, "Gate 3's design": a job's steps as a table in its module, four kinds of step the 12864 already draws, one view that the menu, the API (`view`, every field kept) and the web read, the jobs' list for the strip, one discard dialog. The one visible change, the web's calibration in the screen's words, is for the owner's word.
+
+Approved by the owner the same day: "Approve", the web's calibration in the screen's words with it. Built on `adr020_gate3`, from main.
