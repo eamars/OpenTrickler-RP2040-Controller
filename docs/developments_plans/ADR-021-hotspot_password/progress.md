@@ -16,14 +16,25 @@ Started at the owner's word: "I'm not around, so I cannot verify ADR-022 or ADR-
 - Both Pico images built (`build_pico_2w.ps1`, `build_pico_w.ps1`), and the ESP32-S3-Pico's (`build_esp32s3_pico.ps1`); no warning from a changed line. Neither Pico image has `unit_id_hotspot_key` or `access_point_mode_init`; both carry the string `opentrickler`. The Pico W's flash: 952.5 KB of 1,016 KB.
 - `tools/module_graph.py`: `VERDICT PASS`. `tests/host_test.py`: `VERDICT PASS`.
 
-## Left: the proof on a unit (the ADR's "How the unit shows it works")
+## 2026-12-04: proven on the Pico W
 
-Each needs the owner: the bench declared ready, and the display unplugged by hand.
-1. `rc_run.py flash` on the Pico W.
-2. `menu_tour --compare tests/menu_baseline/pico_w`: every page as before but `setup`, new to the baseline (it was kept out of it), which fails as missing until saved alone with `--save`; then the same on the Pico 2 W when it is on the probe. The ESP32's tour then reports `setup` without judging it.
-3. The unit's settings copied first (`settings --save`); a factory reset; a computer joins `opentrickler-XXXX` with `opentrickler` and finishes the set-up in its browser, the screen not looked at; the unit's old per-unit password refused. Then the copy restored (`settings --restore`) and the local OTA server stored again as its update source (a factory reset puts GitHub's back).
-4. The owner's phone joins by the screen's code.
-5. With the display unplugged (the owner's hand): the unit starts, its green LED flashes slowly, and the set-up runs from a phone.
-6. `api_check` and `pin_check` pass (the OTA server up, `--no-announce`).
+At the owner's word: "You have the access to this computers wifi, so I like you to try and verify on the device." The bench's Pico W (G&G JJB on it), reached by the probe, its web over the network, and the PC's own Wi-Fi adapter for the hotspot (the PC is on its wired network, so the session kept its own link throughout). Logs in `logs/rc/` from 09:59 to 10:07.
+
+- **Before:** the unit ran 2.0.1-21-dirty; its settings copied (`settings --save logs/adr021/before`).
+- **Flash:** `rc_run.py flash` of `0043c8bb`, built clean: the console reports 2.0.1-37. `VERDICT PASS`.
+- **Menu tour** (`--compare tests/menu_baseline/pico_w`, the inversion off and reverted after): `setup` new, as expected; the Charge page and the powders' list differ by the load the unit chose since its baseline was saved (308 for 6.5CM, as AGENTS.md already records), nothing else. `setup`'s picture saved into the baseline alone. **Its code read off the snap** (the 29 modules, the format bits L and mask 2, the data unmasked and read): `WIFI:T:WPA;S:opentrickler-4A82;P:opentrickler;;`, what a phone's camera joins with.
+- **The hotspot, without a factory reset:** a reset wipes the unit's stored Wi-Fi key, and an agent does not type the owner's Wi-Fi password. So the unit's `enable` (Join a network) was stored off and the unit restarted: it started as its own hotspot, `opentrickler-4A82`, WPA2-Personal, its network and key kept. From the PC's Wi-Fi:
+  - the old key's form (`k7m2x9pq`) **refused** (not joined in 20 s);
+  - `opentrickler` **joined in 2 s**, the PC given 192.168.4.16 by the unit; `GET /api/v1/network` there answered `access_point`;
+  - **the set-up in the browser** at `http://192.168.4.1/#setup`, the screen not looked at: the networks heard listed, "Skip: keep the unit's own hotspot", the scale (the G&G's weight live), the motors (both drivers found), Ready, "Start using it", then the Charge page. The Wi-Fi step was skipped, not joined: its join is the same code as before, and joining needs the owner's Wi-Fi password;
+  - the unit's Wi-Fi page meanwhile: "Its own access point", `opentrickler-4A82`, Password `opentrickler`, 192.168.4.1.
+  Then the PC's hotspot profile deleted and its Wi-Fi left disconnected, `enable` stored on again, the unit restarted: back on its network at its address.
+- **Settings:** `settings --compare logs/adr021/before`: `VERDICT PASS`, every field as before.
+- **`api_check` and `pin_check`:** `VERDICT PASS` each, the local OTA server up with `--no-announce` and stopped after; the unit restarted once more, so the offer it had seen of the served v2.0.2-64 went (its poll then failed, as with the server stopped).
+
+## Left
+
+- **The owner's two checks by hand**, or their waiver: the display unplugged, the unit started and set up from a phone; the owner's phone joining by the screen's code (its content read above).
+- **The Pico 2 W's baseline** has no `setup` picture: its next tour fails on it as a new page until it is saved there, that picture alone (AGENTS.md says so).
 
 Then the ADR closes (README, this file, the index) on this branch, before its PR.
