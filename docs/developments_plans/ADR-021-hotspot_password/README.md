@@ -1,6 +1,6 @@
 # ADR-021: one known password for the unit's hotspot, so a unit with no screen can be set up
 
-Status: **Approved** 2026-12-04, not started (the owner: "Approve, but not build."). Written 2026-12-04 at the owner's ask: "draft another ADR to revert the random password in the AP mode. The original intention was to allow people to commission even without the mini 12864 display, as the display is not mandatory." Read in the code and the documents at `d760bb65` (main), and in v1.21's tag.
+Status: **Built** 2026-12-04: built on `adr021_gate1`, proven on the Pico W and the ESP32-S3-Pico, and closed; the phone's check and the check with the display unplugged waived by the owner ([progress](progress.md)). Approved 2026-12-04 (the owner: "Approve, but not build."), started the same day (the owner: "I'm not around, so I cannot verify ADR-022 or ADR-020 yet. So I want you to work on ADR-021 first."). Written 2026-12-04 at the owner's ask: "draft another ADR to revert the random password in the AP mode. The original intention was to allow people to commission even without the mini 12864 display, as the display is not mandatory." Read in the code and the documents at `d760bb65` (main), and in v1.21's tag.
 
 ## What we want
 

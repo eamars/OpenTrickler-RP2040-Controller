@@ -668,8 +668,8 @@ static bool wifi_switch_offered(void) {
 
 /*
  * The code the phones' cameras read to join a Wi-Fi network: WIFI:T:WPA;S:<name>;P:<key>;; The format escapes
- * \ ; , : and " with a backslash; the hotspot's name (opentrickler- and hex digits) and its key (unit_id.c's
- * alphabet) have none of them
+ * \ ; , : and " with a backslash; the hotspot's name (opentrickler- and hex digits) and its key (opentrickler)
+ * have none of them
  */
 static void setup_code_text(char *out, size_t room) {
     wireless_info_t info;

@@ -2,7 +2,9 @@
 
 The OpenTrickler joins your Wi-Fi so that you can use it from a phone, a tablet or a computer, and so that it can find firmware updates. It joins 2.4 GHz networks only: the Pico's radio has no 5 GHz.
 
-A new unit, or one after a factory reset, starts as its own Wi-Fi hotspot, named `opentrickler-` and four characters made from its Pico's unique id. Each unit has its own password, which never changes. The set-up runs on your phone's browser, and the unit's screen follows each step.
+A new unit, or one after a factory reset, starts as its own Wi-Fi hotspot, named `opentrickler-` and four characters made from its Pico's unique id. Its password is `opentrickler`, the same on every unit. The set-up runs on your phone's browser, and the unit's screen, if it has one, follows each step.
+
+Anyone near the unit who knows the password can join its hotspot and use the unit, so finish the set-up onto your own Wi-Fi rather than keep the unit on its hotspot.
 
 ## The green LED
 
@@ -44,9 +46,19 @@ If you choose **Skip: keep the unit's own hotspot**, the unit stays its own hots
 
 ## With a computer, or without the code
 
-The unit's **Wi-Fi** page shows its hotspot's name and password. Join that network from any computer, tablet or phone, using that password, then open `http://192.168.4.1`. The same set-up opens.
+Join the unit's hotspot, `opentrickler-XXXX`, from any computer, tablet or phone, with the password `opentrickler`, then open `http://192.168.4.1`. The same set-up opens. The unit's **Wi-Fi** page shows the hotspot's name and password too.
 
 ![The Wi-Fi page on the unit's own hotspot](../resources/connect_to_wireless/setup_unit_hotspot.png)
+
+## Without a screen
+
+The screen is optional. A unit without one is set up the same way, from a phone or a computer:
+
+1. Power the unit. The Pico's green LED flashes slowly once it is its own hotspot.
+2. In your phone's or computer's Wi-Fi list, find the network named `opentrickler-` and four characters, and join it with the password `opentrickler`.
+3. The set-up page opens by itself. If it does not, open `http://192.168.4.1`. Then follow steps 3 to 7 above.
+
+Note the address the set-up page shows once the unit has joined (step 5): a unit without a screen cannot show it later. Once the unit is on your Wi-Fi, its green LED is solid.
 
 ## Afterwards
 

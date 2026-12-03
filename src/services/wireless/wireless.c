@@ -186,8 +186,6 @@ bool wireless_init() {
     char id[UNIT_ID_LENGTH + 1];
     unit_id_get(id, sizeof(id));
     snprintf(host_name, sizeof(host_name), "opentrickler-%.4s", id);
-    // And the access point's key, the unit's own (ADR-008, gate 4)
-    access_point_mode_init();
     // The web's PIN, new at each start (ADR-016, gate 3)
     snprintf(wireless_pin_digits, sizeof(wireless_pin_digits), "%04lu", (unsigned long) (chip_random32() % 10000u));
 
