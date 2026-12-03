@@ -1,6 +1,6 @@
 # ADR-019: the unit's state (busy, attended, idle), the G&G left free, the LEDs dimmed, and the web's zero
 
-Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word. **Re-gated the same day** ("Looks good") on gate 1's measurements ([progress](progress.md)): the asks block the scale's own keys, the tare among them, and not the zero the unit sends. Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up (2026-12-01). Read in the code at `c1b32ccf` (main). **Widened the same day** (the owner: "generalize your solution as I think we could utilize the same mechanism for LEDs"; then "I need you to consider state transition too ... Please note those into the ADR, then start working on it"): one state of the unit that each part follows, the scale's asks its first user, the LEDs its second.
+Status: **Open**: approved by the owner 2026-12-03 ("Yes you shall start working on the ADR-019"), started while ADR-018 is open at its gate 3, at the owner's word. **Re-gated the same day** ("Looks good") on gate 1's measurements ([progress](progress.md)): the asks block the scale's own keys, the tare among them, and not the zero the unit sends. Written 2026-12-03 from [issue #153](https://github.com/eamars/OpenTrickler-RP2040-Controller/issues/153) (a user's G&G JJ100B), which the owner took up (2026-12-01). Read in the code at `c1b32ccf` (main). **Widened the same day** (the owner: "generalize your solution as I think we could utilize the same mechanism for LEDs"; then "I need you to consider state transition too ... Please note those into the ADR, then start working on it"): one state of the unit that each part follows, the scale's asks its first user, the LEDs its second. **Gate 1 built 2026-12-03** ([progress](progress.md)); the owner's real throw opted out on the proof that the throw is unchanged.
 
 ## What we want
 
@@ -70,7 +70,7 @@ Wi-Fi, the web and the console stay up in every state. A scale that streams is n
 
 **What does not move it:** a read over the network (a GET, the event stream, a page left open), the update's poll, the Wi-Fi joining or leaving, the scale's frames, the console's reads (`state`, `stats`). An agent reading the unit, or a web page left open, does not keep it lit. **An explicit read of the weight** (`GET /api/v1/scale`, `state`, a screen showing the weight) wants the scale's weight (gate 1) but is no person's attention.
 
-### Gate 1: the state, and the G&G asked only while busy or its weight is wanted
+### Gate 1: the state, and the G&G asked only while busy or its weight is wanted (Built)
 
 - **The state** in `activity` (which holds the job already, and requires only FreeRTOS): busy from its job, attended from the last time a cause above was marked (`activity_attend()`, from any task: a tick count, no lock, no queue), idle otherwise. The causes are wired where they happen: the menu's input, the HTTP server's write past the PIN's guard, the motors' read finding a driver not OK, a job's end, the start. The console's `state` gives it (`unit=busy|attended|idle`).
 - **The scale's want**, all in the scale's module, so no reader or waiter changes:

@@ -28,6 +28,8 @@ So on this scale the asks block the scale's keys, the tare among them, and not t
 
 ## Gate 1 built (re-gated): the unit's state, and the G&G asked only while its weight is wanted
 
+**Gate 1 closed 2026-12-03**, shown on the Pico W with the G&G as below. Not run: the A&D's frames (the A&D is a scale not asked: the reader's path for it is v2.0.1's, its asking switch on from the start and never turned), the motors' phase of `scale_frames` (its most pour past the cup's), and the set-up's scale step on the screen (the web's reads through `scale_read_weight`, which `api_check` ran).
+
 Built 2026-12-03 on `adr019_gate1` (`f274915b`, then `ac63ac23` for `rc_run.py scale_zeros`), flashed by the probe onto the Pico W (2.0.1-10-dirty). `tools/module_graph.py` and `tests/host_test.py` end `VERDICT PASS`.
 
 On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
@@ -41,4 +43,7 @@ On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
 - **The state's transitions, 21:59 to 22:05** (one console session, nothing else on the unit): `attended` 47 s after `api_check`'s restart; `idle` 5.5 minutes later with `asks=0`, and a read then had a fresh reading in 0.19 s; `attended` after one knob turn.
 - **Settings › Scale:** opened at an idle unit (`asks=0`), its Reading row says "no reading" at its first draw and the weight 2 s later (`asks=1`); closed, `asks=0` 7 s later.
 - **The rhythm while asked** (`scale_frames --idle 60`, the Scale page open): 239 frames in 60 s, all numbers, one for each ask at the driver's 250 ms; between them 160 or 320 ms (the scale's own tick), as v2.0.1's at 20:49 (9 of 160, 10 of 320, 1 of 319). The reader's asks while asking are v2.0.1's code unchanged. The motors' phase was not run: its most pour, 2,940 gr, is past the cup's 600, and gate 1 changes nothing of the motors.
+- **A charge begun in the quiet** (22:20, the hopper empty): `asks=0` before it, `asks=1` and `busy` a second after its start, its zero found from 10 fresh readings and the pour begun 2.7 s after its start (the least 10 readings take); stopped, `attended`. Poured 0.0.
+- **The owner's real throw on the G&G: opted out** (the owner, 2026-12-03: "I'd like to opt out the powder throw for this change, if you can prove the throw part is unchanged"). Shown from the diff against v2.0.1: the charge is busy from `activity_job_begin` before its first use of the scale to `activity_job_end` after its last, so the weight is wanted and the reader asks throughout and the quiet's stop never runs within it; the asks, the frame's path to a reading and the pour's reads are v2.0.1's code, the waits given only a count and a tick that change nothing they return; the rhythm is v2.0.1's (above). What differs is a charge's start in the quiet, shown above.
+- **The scale's zero, the bench's JJ223BF:** at 22:17 to 22:18 it took no zero, the unit's or with its asks kept on, its frames all `-50.001 g`; the owner set it right at its own tare key (22:19). The scale's, not the quiet's: the zero is written at once whether the scale is asked or not (`scale_ask_zero`).
 - The JJ223BF calibrated itself a third time, again in a quiet, and stayed at `C----.-H` with the owner's 50 g on the pan until the owner set it right; nothing is designed for it (the owner).
