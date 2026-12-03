@@ -96,3 +96,14 @@ Before way b the same throws took 394 ms a reading. The heap through a charge 15
 | `charge 30` on the simulated scale, 3.3 min | 1,891 / 104 us (gate 1: 298,055) | 3,648 us | never | each command on time (gate 1: 73 s silent) | 104 reads, the slowest 107 ms |
 
 The ESP32's tick reached 4,599 us before way b as well (gate 1), its other tasks taking the core in the middle of the time taken. The Pico 2 W was not run: the change is the control loop's alone, nothing the boards differ in (AGENTS.md), and the Pico W, the slowest, and the ESP32, the one it held, are proven.
+
+## Closed
+
+**Closed 2026-12-04 with gate 3 waived** (the owner: "Can you also close the other open ADR with gate 3 waived?"). Gates 1 and 2 are built; gate 2 merged by #155.
+
+**What the ADR wanted, and where it stands:**
+- **A charge never holds the unit:** done by gate 2. On the Pico W and the ESP32, the two throws that held them at gate 1 now take at most 7.8 ms a reading (gate 1: 394 and 298 ms). The console, the web and the stop answered throughout, and the ESP32's watchdog never fired.
+- **A reading's work within a bound of its own,** whatever the scale's rate: done by gate 2. The bound of 10 ms held at 20 readings a second and at 1, and the fit runs on the controller's own clock.
+- **A throw that cannot reach its target, told at its start:** not built (gate 3, waived). A powder with every gain 0 still creeps at the tubes' least speeds, some ten minutes for 30 (gate 1's "Reproduced"), until the person stops it. It no longer holds the unit while it does. Whether a charge from zero gains is the tuner's to start was not settled. If it is wanted later, it is an ADR of its own.
+
+**Not run:** the Pico 2 W with gate 2 (the change is the control loop's alone, AGENTS.md); the soak with `--load` that "How the unit shows it works" names.

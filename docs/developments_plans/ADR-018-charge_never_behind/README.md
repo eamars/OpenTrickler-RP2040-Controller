@@ -1,6 +1,6 @@
 # ADR-018: a charge that never falls behind its scale
 
-Status: **Open**: approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"); gate 1 closed the same day; gate 2 approved that evening and built by way b on `adr018_gate2`, proven on the Pico W and the ESP32 ([progress](progress.md)); gate 3 to be settled. Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
+Status: **Built**: closed 2026-12-04 with gate 3 waived (the owner: "Can you also close the other open ADR with gate 3 waived?"; [progress](progress.md), "Closed"). Approved by the owner 2026-12-02 ("Approve ADR-018, start gate 1 on the Pico 2 W"); gate 1 closed the same day; gate 2 approved that evening and built by way b on `adr018_gate2`, proven on the Pico W and the ESP32 ([progress](progress.md)); gate 3 to be settled. Written 2026-11-30 from what ADR-007's gate 7 found ([its progress](../ADR-007-esp32_s3_pico/progress.md), "A charge that hangs the ESP32"); both its problems reproduced on the Pico W and the ESP32 on 2026-12-02, before the approval.
 
 ## What we want
 
@@ -46,11 +46,11 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 - **b. The fit less often:** every few readings, or no more once its value has settled. Its results change; `step2.py` changed alike and its studies looked at again.
 - **c. The loop gives way:** at least a tick's block each iteration, whatever it owes. Others then always get time; on its own it does not keep the charge up with its scale.
 
-**Gate 3: a throw that cannot reach, told at its start.** A charge refused, with its reason on the screen and in the API, when its powder cannot turn a tube as it is configured (every gain 0, or a top speed of 0); or a throw's longest time, past which it ends with a reason. Which one, and whether the tuner is meant to start from zero gains, is the owner's word.
+**Gate 3: a throw that cannot reach, told at its start. Waived** (the owner, 2026-12-04): not built. A charge refused, with its reason on the screen and in the API, when its powder cannot turn a tube as it is configured (every gain 0, or a top speed of 0); or a throw's longest time, past which it ends with a reason. Which one, and whether the tuner is meant to start from zero gains, is the owner's word.
 
 ## How the unit shows it works
 
-- On each board: a charge on NewProfile4 as a fresh unit has it, told at its start (gate 3); an uncalibrated powder's first throw on the A&D with every reading's work under the scale's interval (`stats`, `charge_reading_us`), the web read through it with nothing missed.
+- On each board: a charge on NewProfile4 as a fresh unit has it, told at its start (gate 3, waived); an uncalibrated powder's first throw on the A&D with every reading's work under the scale's interval (`stats`, `charge_reading_us`), the web read through it with nothing missed.
 - `charge_cycle` and a soak with `--load`; `tests/step2_sim.py` passes.
 
 ## Not in this ADR
@@ -64,4 +64,4 @@ Measured on the ESP32-S3-Pico (ADR-007, gate 7, its image at `-O0`), and on 2026
 Approved with these open: each is settled with the owner before its gate starts, from gate 1's measurements.
 
 - **Gate 2's way:** settled 2026-12-02: a first, measured on the Pico W; b only if a is not enough, brought back to the owner before it is built. A b would take the fit off the reading altogether, on a period of the controller's own, as the owner's note asks. c alongside, cheap.
-- **Gate 3's way:** refused at the start (recommended: the person is told why, nothing turns), or a throw's longest time. And whether a charge from zero gains is meant to be the tuner's to start.
+- **Gate 3's way:** not settled: the gate was waived (the owner, 2026-12-04). It was: refused at the start (recommended: the person is told why, nothing turns), or a throw's longest time. And whether a charge from zero gains is meant to be the tuner's to start.
