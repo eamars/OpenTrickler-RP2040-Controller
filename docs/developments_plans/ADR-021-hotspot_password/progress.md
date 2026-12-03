@@ -43,8 +43,14 @@ At the owner's word: "Can you try on ESP32 as well? I don't need to run on my ph
 - **Settings:** `settings --compare`: `VERDICT PASS`.
 - **`api_check`:** the first run failed on one request, `POST wifi/scan`, whose connection timed out at the PC (5 s) just after the poll; the run again at once passed whole, the scan answered 202. Not from this change (the scan and the server are untouched); seen once in two runs, recorded here. The poll failed as it should: the served v2.0.2-64 has no ESP32 image.
 
-## Left
+## Closed, 2026-12-04
 
-- **The owner's check with the display unplugged** (the unit starts, its green LED flashes slowly, the set-up runs from a phone), or its waiver. The phone joining by the code is waived (the owner, 2026-12-04: "I don't need to run on my phone as the change is plain password"); the code's content is read above on both chips.
+At the owner's word: "Waive it, close". Built and proven on the Pico W and the ESP32-S3-Pico (above): the hotspot's password `opentrickler` on both, a wrong one refused, the set-up finished in a browser over the hotspot, the screen's code carrying the password, the settings unchanged, `api_check` passing on both and `pin_check` on the Pico W.
 
-Then the ADR closes (README, this file, the index) on this branch, before its PR.
+**Waived by the owner:**
+- a phone joining by the screen's code (2026-12-04: "I don't need to run on my phone as the change is plain password"); the code's content was read off the screen on both chips;
+- the unit started and set up with its display unplugged (2026-12-04: "Waive it, close"). Not tried: that a unit starts with no display is read in the code (ADR's "What we know"), not shown on a unit.
+
+**Seen, not from this change:** on the ESP32, one `POST wifi/scan` whose connection timed out at the PC in the first of two `api_check` runs (above).
+
+**Handed on:** nothing. The Pico 2 W's baseline holds the set-up's page, taken on the ESP32.
