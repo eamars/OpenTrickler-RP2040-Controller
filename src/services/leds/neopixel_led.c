@@ -72,6 +72,8 @@ static rgbw_u32_t neopixel_backlight_now;
 static rgbw_u32_t neopixel_led1_now;
 static rgbw_u32_t neopixel_led2_now;
 static uint32_t neopixel_brightness = NEOPIXEL_FULL;
+// The console's hold, to watch the fade (ADR-019, gate 2), never stored: dimmed, lit, or as the unit's state says
+static volatile neopixel_led_hold_t neopixel_hold = NEOPIXEL_LED_FOLLOW;
 
 uint32_t urgbw_u32(rgbw_u32_t colour, neopixel_colour_order_t colour_order) {
 
@@ -175,7 +177,9 @@ void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t l
 */
 static void neopixel_dim_look(TimerHandle_t timer) {
     (void) timer;
-    uint32_t want = activity_unit() == ACTIVITY_UNIT_IDLE ? 0u : NEOPIXEL_FULL;
+    bool dim = neopixel_hold == NEOPIXEL_LED_FOLLOW ? activity_unit() == ACTIVITY_UNIT_IDLE
+                                                    : neopixel_hold == NEOPIXEL_LED_DIMMED;
+    uint32_t want = dim ? 0u : NEOPIXEL_FULL;
     if (want == neopixel_brightness) {
         return;
     }
@@ -338,6 +342,11 @@ bool neopixel_led_init(void) {
     }
 
     return true;
+}
+
+
+void neopixel_led_hold(neopixel_led_hold_t hold) {
+    neopixel_hold = hold;
 }
 
 
