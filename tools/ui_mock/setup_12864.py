@@ -5,9 +5,9 @@ gate 4 builds them.
 
     venv\\Scripts\\python tools\\ui_mock\\setup_12864.py [--out <folder>]
 
-The hotspot's key is made from the chip's unique id (the README's proposal): eight characters from an alphabet with no
-i, l, o, 0 or 1, which helvR08 draws alike or nearly. The code a phone's camera reads joins the hotspot (the phones'
-own Wi-Fi format, `WIFI:T:WPA;S:<name>;P:<key>;;`): QR version 3 at level L, 29 modules a side, 2 px a module, so
+The hotspot's key is `opentrickler` on every unit, as v1.21's (ADR-021; ADR-008 made one per unit). The code a
+phone's camera reads joins the hotspot (the phones' own Wi-Fi format, `WIFI:T:WPA;S:<name>;P:<key>;;`): QR version 3
+at level L, 29 modules a side, 2 px a module, so
 58 of the panel's 64 rows, its quiet zone 3 px. Drawn as a phone reads a code, dark modules on a light ground: on
 the negative glass the ground is lit and the modules are not.
 """
@@ -22,7 +22,7 @@ from panel import H, Panel, REPO, W, write_sheet
 
 DEFAULT_OUT = REPO / "docs" / "developments_plans" / "ADR-008-web_ui" / "mockups"
 HOTSPOT = "opentrickler-9CE0"
-KEY = "k7m2x9pq"        # an example: the unit's own is made from its chip
+KEY = "opentrickler"    # every unit's (ADR-021)
 ADDRESS = "192.168.4.1"
 NETWORK = "Smith home"          # the stand-in's example network, never the owner's
 LONG_NETWORK = "Garage extender 2.4G-Plus"

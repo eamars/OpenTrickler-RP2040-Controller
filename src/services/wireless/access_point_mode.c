@@ -4,22 +4,13 @@
 #include "chip_net.h"
 
 #include "access_point_mode.h"
-#include "unit_id.h"
 #include "wireless.h"
 
 
-// The access point's key, the unit's own, made from its chip at the start (ADR-008, gate 4): the screen's Wi-Fi page
-// shows it
-static char access_point_key[UNIT_HOTSPOT_KEY_LENGTH + 1];
-
-
-void access_point_mode_init(void) {
-    unit_id_hotspot_key(access_point_key, sizeof(access_point_key));
-}
-
-
+// The access point's key, every unit's the same, as v1.21's: a unit with no screen can be set up (ADR-021). The
+// screen's Wi-Fi page and the set-up's code show it too
 const char *access_point_mode_key(void) {
-    return access_point_key;
+    return "opentrickler";
 }
 
 

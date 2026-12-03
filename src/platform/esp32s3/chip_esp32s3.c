@@ -65,9 +65,8 @@ void chip_restart(uint32_t after_ms) {
 
 
 /*
- * The chip's id: the flash's unique id, 8 bytes, as the RP chips' is. Not the MAC, which the S3 sends on the air as
- * its hotspot's address: the unit's hotspot key is made from this id (unit_id.c), and from the MAC anyone in range
- * could make it
+ * The chip's id: the flash's unique id, 8 bytes, as the RP chips' is, so the unit's id (unit_id.c) is made the same
+ * way on every chip
  */
 void chip_id(uint8_t id[CHIP_ID_BYTES]) {
     uint64_t unique = 0;

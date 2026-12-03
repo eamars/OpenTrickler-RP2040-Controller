@@ -148,10 +148,8 @@ PNG_SCALE = 4               # each display pixel is 4 x 4 in the PNG
 # by --compare (ADR-010, gate 4: the menu's pages by id, in place of MUI's numbered forms)
 MENU_TOUR_LIVE_PAGES = {"settings/firmware": "the version, the build and the unit's id",
                         "wifi": "the network's address and signal",
-                        "settings/scale": "the scale's reading"}
-# Pages whose picture holds a secret: snapped into the session's folder (logs/, not in git), never into a baseline
-# folder, and not compared (ADR-008, gate 4: the set-up's code is the hotspot's key)
-MENU_TOUR_SECRET_PAGES = {"setup": "the code is the unit's hotspot key"}
+                        "settings/scale": "the scale's reading",
+                        "setup": "its code holds the unit's hotspot name (ADR-021)"}
 # The remote mark stays 30 s after a write over the web (menu_nav.c, MENU_REMOTE_MS), and the Wi-Fi's is missing
 # while the station joins: the tour waits for both to settle
 MENU_TOUR_REMOTE_WAIT_S = 35
@@ -1867,8 +1865,7 @@ class Session:
         Args:
             save_dir: where the pictures go (default: logs/rc/snaps/<session>/).
             compare_dir: a folder of earlier pictures; a page missing from either side, or a picture that
-                differs, fails, except the pages in MENU_TOUR_LIVE_PAGES, which are reported. The pages in
-                MENU_TOUR_SECRET_PAGES go to the session's folder only, whatever save_dir is, and are not compared.
+                differs, fails, except the pages in MENU_TOUR_LIVE_PAGES, which are reported.
         """
         reply = self.console.command("screen list")
         if reply is None or not reply.startswith("@ok screen"):
@@ -1892,11 +1889,6 @@ class Session:
             reply = self.console.command(f"screen {page_id}")
             if reply is None or not reply.startswith("@ok"):
                 self.fail(f"page {page_id}: {reply or 'no reply'}")
-                continue
-            if page_id in MENU_TOUR_SECRET_PAGES:
-                # Snapped into the session's own folder only, never a baseline in git, and not compared
-                if self.save_snap(session_dir / f"page_{page_id.replace('/', '-')}.png") is not None:
-                    self.log.write("rc", f"page {page_id}: kept out of {out_dir} ({MENU_TOUR_SECRET_PAGES[page_id]})")
                 continue
             if self.save_snap(out_dir / f"page_{page_id.replace('/', '-')}.png") is not None:
                 found.append(page_id)
