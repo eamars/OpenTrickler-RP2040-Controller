@@ -5,7 +5,7 @@ files, with stand-ins for the Pico SDK's and FreeRTOS's headers, and makes each 
 into build_host/, builds it whole (so a module that stopped being free of the chip fails here), runs each test and
 ends with VERDICT PASS or FAIL.
 
-    venv\\Scripts\\python tests\\host_test.py
+    venv\\Scripts\\python tests\\host_test.py [--write-steps]
 
 - The compiler: $CC, else `zig cc` (on Windows the Pico extension brings zig into %USERPROFILE%\\.pico-sdk\\zig), else
   cc, gcc or clang.
@@ -26,7 +26,10 @@ OUT = REPO / "build_host"
 VERSIONS = dict(re.findall(r"^([A-Z_]+)=(\S+)", (REPO / "toolchain.env").read_text(encoding="utf-8"), re.M))
 
 # The tests that are programs: each a target of tests/host/CMakeLists.txt, run with no argument
-TESTS = ("config_migration_test", "scale_framing_test")
+TESTS = ("config_migration_test", "scale_framing_test", "job_steps_test")
+# The stand-in's copy of the calibration's steps (tests/web_test.py), as the firmware's tables give them (ADR-020,
+# gate 3): compared with them on every run, so the stand-in says the unit's words. --write-steps writes it afresh
+STEPS = REPO / "tests" / "web_test_steps.json"
 
 
 def compiler() -> list:
@@ -109,6 +112,16 @@ def main() -> int:
         print("VERDICT FAIL the PC build did not build")
         return 1
     failed = []
+    made = subprocess.run([str(OUT / "bin" / ("job_steps_test" + (".exe" if os.name == "nt" else ""))), "--json"],
+                          capture_output=True, text=True)
+    if "--write-steps" in sys.argv[1:]:
+        STEPS.write_text(made.stdout, encoding="utf-8")
+        print(f"job_steps: {STEPS.name} written from the firmware's tables")
+    elif not STEPS.is_file() or STEPS.read_text(encoding="utf-8") != made.stdout:
+        print(f"job_steps: {STEPS.name} differs from the firmware's tables: run host_test.py --write-steps")
+        failed.append("web_test_steps.json")
+    else:
+        print(f"job_steps: {STEPS.name} is the firmware's tables")
     for name in TESTS:
         run = subprocess.run([str(OUT / "bin" / (name + (".exe" if os.name == "nt" else "")))],
                              capture_output=True, text=True)

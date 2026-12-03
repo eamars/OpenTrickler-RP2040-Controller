@@ -1,0 +1,22 @@
+{"title": "Calibration", "word": "Calibrating", "path": "/api/v1/calibration", "discard": "Discard what was found?", "flows": [
+  {"name": "cup", "steps": [
+    {"name": "cup_on", "kind": "ask", "title": null, "lines": ["Put the empty cup", "on the scale"], "out": "Cancel", "key": "Next", "answer": "next", "help": "To catch the powder."},
+    {"name": "zeroing", "kind": "wait", "title": "Zeroing", "lines": [], "out": "Cancel", "key": null, "answer": null, "help": null},
+    {"name": "fill", "kind": "adjust", "title": "Fill the cup", "lines": ["Rotate to dispense"], "out": "Cancel", "key": "It's full", "answer": "full", "help": null},
+    {"name": "keep", "kind": "ask", "title": "Cup", "lines": ["It holds %s", "Keep it as its capacity?"], "out": "Cancel", "key": "Keep", "answer": "keep", "help": "No pour of a calibration passes it."},
+    {"name": "empty", "kind": "ask", "title": "Empty the cup", "lines": ["Then put it back", "on the scale"], "out": null, "key": "Done", "answer": "done", "help": null},
+    {"name": "failed", "kind": "ask", "title": "Not calibrated", "lines": ["%s", "Nothing changed"], "out": null, "key": "OK", "answer": "done", "help": null}]},
+  {"name": "scale", "steps": [
+    {"name": "cup_on", "kind": "ask", "title": null, "lines": ["Powder in the hopper", "Put the empty cup", "on the scale"], "out": "Cancel", "key": "Start", "answer": "next", "help": "Its runs pour the powder."},
+    {"name": "zeroing", "kind": "wait", "title": "Zeroing", "lines": [], "out": "Cancel", "key": null, "answer": null, "help": null},
+    {"name": "running", "kind": "wait", "title": "Calibrating", "lines": ["%s"], "out": "Stop", "key": null, "answer": null, "help": null},
+    {"name": "paused", "kind": "ask", "title": "Empty the cup", "lines": ["%s", "Then go on"], "out": "Stop", "key": "Go on", "answer": "go_on", "help": null},
+    {"name": "result", "kind": "result", "title": null, "lines": [], "out": "Discard", "key": "Keep", "answer": "save", "help": null},
+    {"name": "failed", "kind": "ask", "title": "Not calibrated", "lines": ["%s", "Nothing changed"], "out": null, "key": "OK", "answer": "done", "help": null}]},
+  {"name": "powder", "steps": [
+    {"name": "cup_on", "kind": "ask", "title": null, "lines": ["%s in the hopper", "Put the empty cup", "on the scale"], "out": "Cancel", "key": "Start", "answer": "next", "help": "It is the powder calibrated."},
+    {"name": "zeroing", "kind": "wait", "title": "Zeroing", "lines": [], "out": "Cancel", "key": null, "answer": null, "help": null},
+    {"name": "running", "kind": "wait", "title": "Calibrating", "lines": ["%s"], "out": "Stop", "key": null, "answer": null, "help": null},
+    {"name": "paused", "kind": "ask", "title": "Empty the cup", "lines": ["%s", "Then go on"], "out": "Stop", "key": "Go on", "answer": "go_on", "help": null},
+    {"name": "result", "kind": "result", "title": null, "lines": [], "out": "Discard", "key": "Save", "answer": "save", "help": null},
+    {"name": "failed", "kind": "ask", "title": "Not calibrated", "lines": ["%s", "Nothing changed"], "out": null, "key": "OK", "answer": "done", "help": null}]}]}

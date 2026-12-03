@@ -23,10 +23,12 @@ static volatile uint8_t jobs_exit_form = JOBS_EXIT_MAIN_MENU;
 static uint8_t (*jobs_run[JOBS_KINDS])(void);
 
 
-void jobs_register(activity_t job, uint8_t (*run)(void)) {
-    if ((unsigned) job < JOBS_KINDS) {
-        jobs_run[job] = run;
+bool jobs_register(const job_desc_t *job, uint8_t (*run)(void)) {
+    if (job == NULL || (unsigned) job->activity >= JOBS_KINDS || !job_steps_register(job)) {
+        return false;
     }
+    jobs_run[job->activity] = run;
+    return true;
 }
 
 

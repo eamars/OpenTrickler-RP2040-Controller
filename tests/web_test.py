@@ -28,7 +28,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools" / "remote_control"))
 import unit_api  # noqa: E402  (the client's folder, put on the path just above)
-from calibration_mock import PATH as CALIBRATION, CalibrationMock  # noqa: E402  (beside this file; ADR-009's mock)
+from calibration_mock import PATH as CALIBRATION, STEPS as CALIBRATION_STEPS, CalibrationMock  # noqa: E402  (beside this file; ADR-009's mock)
 
 DATA = Path(__file__).resolve().with_name("web_test_data.json")
 STAND_IN_PIN = "1234"               # the web's PIN while settings/wifi's pin_required is on (ADR-016, gate 3)
@@ -166,6 +166,13 @@ class StandIn:
                                            self.powder_of, self.store_powder_speeds)
         replies["/api/v1"]["resources"].append(
             {"path": CALIBRATION, "methods": ["GET"], "about": "the calibration (ADR-009 step 1): the mock's alone"})
+        # The unit's jobs (ADR-020, gate 3), as its index lists them: the calibration's from its tables
+        replies["/api/v1"].setdefault("jobs", [
+            {"activity": "charge", "title": "Charge", "word": "Charging", "path": "/api/v1/charge", "steps": False},
+            {"activity": "purge", "title": "Purge", "word": "Purging", "path": "/api/v1/purge", "steps": False},
+            {"activity": "update", "title": "Update", "word": "Updating", "path": "/api/v1/update", "steps": False},
+            {"activity": "calibration", "title": CALIBRATION_STEPS["title"], "word": CALIBRATION_STEPS["word"],
+             "path": CALIBRATION_STEPS["path"], "steps": True}])
         # The load chosen lies in the eight's block, beside them: stored and put back with them
         self.chosen = replies["/api/v1/charge"]["charge_profile"]
         self.stored_chosen = self.chosen
@@ -612,7 +619,14 @@ class StandIn:
         if required and pin != STAND_IN_PIN:
             return 401, error("pin_wrong", "not the PIN on the unit's Wi-Fi page: it is new at each start")
         if path.startswith(CALIBRATION):
-            return self.calibration.write(method, path, body)
+            status, reply = self.calibration.write(method, path, body)
+            # The unit's job, as a unit says it (its stream's state, GET /api/v1/system): the calibration while it runs
+            system = self.replies["/api/v1/system"]
+            if self.calibration.job is not None:
+                system["activity"] = "calibration"
+            elif system["activity"] == "calibration":
+                system["activity"] = "none"
+            return status, reply
         if method == "POST" and path in SETUP_PATHS:
             return self.setup_act(path, body)
         if method == "PATCH" and path == SETUP:

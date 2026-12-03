@@ -981,6 +981,11 @@ static void update_download_run(activity_by_t by) {
 
 // --- The mode: the job holds the screen (the job task)
 
+const job_desc_t update_job = {
+    .activity = ACTIVITY_UPDATE, .title = "Update", .word = "Updating", .path = "/api/v1/update",
+};
+
+
 uint8_t update_mode_menu(void) {
     activity_lock();
     activity_job_begin(ACTIVITY_UPDATE);

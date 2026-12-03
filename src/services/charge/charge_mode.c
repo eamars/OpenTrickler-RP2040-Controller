@@ -1222,6 +1222,20 @@ bool charge_mode_target_fits_at(float target, decimal_places_t places) {
 }
 
 
+const job_desc_t charge_job = {
+    .activity = ACTIVITY_CHARGE, .title = "Charge", .word = "Charging", .path = "/api/v1/charge",
+};
+
+
+void charge_mode_weight_text(float weight, char *out, size_t room) {
+    if (!isfinite(weight)) {
+        snprintf(out, room, "no reading");
+        return;
+    }
+    weight_to_string(out, room, weight, charge_mode_config.eeprom_charge_mode_data.decimal_places == DP_3 ? DP_3 : DP_2);
+}
+
+
 bool charge_mode_target_fits(float target) {
     return charge_mode_target_fits_at(target, charge_mode_config.eeprom_charge_mode_data.decimal_places);
 }

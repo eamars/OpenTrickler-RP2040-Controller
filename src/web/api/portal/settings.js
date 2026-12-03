@@ -123,36 +123,43 @@ function drawGateControl() {
     return card;
 }
 
-// ADR-009 step 1: the calibration, its three parts each run alone, as the 12864's Settings > Calibration
-// (tools/ui_mock/calibration_12864.py), on the unit's API (api_v1.md, Calibration; calibration.c). The stand-in plays
-// it with no unit (tests/calibration_mock.py)
-const CALIBRATION = "/api/v1/calibration";
-// The fill's Hold to dispense: half a turn from now asked while held, more often than it takes to pour (a quarter second
-// at the fill's 2 rev/s), so it pours steadily through a late reply; the unit extends a pour, never adds to it, so the
-// tube stops within a quarter second of the release
-const POUR_TURNS = 0.5;
-const POUR_EVERY_MS = 150;
-let calibrationTimer = null;
-let calibrationOwner = null;    // the view whose card the poll draws into: one at a time
-let calibrationPeriod = null;   // its poll's period, in ms
+// --- The unit's job in a sheet: a job with steps (ADR-020, gate 3; job_steps.h), the calibration's parts today. The
+// unit runs one job at a time, so one sheet serves them; each step is drawn from the unit's view, in its words
 
-function stopCalibrationPoll() {
-    if (calibrationTimer !== null) {
-        clearInterval(calibrationTimer);
-        calibrationTimer = null;
+const jobPolls = {};            // by the path polled: {timer, owner (the view whose card the poll draws into), period}
+
+function stopJobPoll(path) {
+    const poll = jobPolls[path];
+    if (poll && poll.timer !== null) {
+        clearInterval(poll.timer);
     }
-    calibrationOwner = null;
-    calibrationPeriod = null;
+    delete jobPolls[path];
 }
 
-// The calibration's sheet: one dialog over the page while a part runs, a step at a time, its keys in fixed places at
-// its foot (the owner, 2026-11-25: "a popup dialog for each calibration item (like a wizard)"). Esc does the step's
-// way out (Cancel, Stop, Discard), never a silent close: a part ends only by its own keys, as at the unit
-function calibrationSheet() {
-    let sheet = document.getElementById("calibration-sheet");
+// The view on the page follows its job, polled at its period, taking the poll over from any drawn before it. A view
+// drawn before its page is shown (a page is read whole, then shown) takes it once shown; one never shown, never
+function followJob(path, box, period, refresh) {
+    const follow = () => {
+        const poll = jobPolls[path];
+        if (box.isConnected && (!poll || poll.owner !== box || poll.period !== period)) {
+            stopJobPoll(path);
+            jobPolls[path] = {timer: setInterval(refresh, period), owner: box, period};
+        }
+    };
+    box.isConnected ? follow() : setTimeout(follow, 0);
+}
+
+function ownsJobPoll(path, box) {
+    return Boolean(jobPolls[path]) && jobPolls[path].owner === box;
+}
+
+// The job's sheet: one dialog over the page while a job runs, a step at a time, its keys in fixed places at its foot
+// (the owner, 2026-11-25: "a popup dialog for each calibration item (like a wizard)"). Esc does the step's way out
+// (Cancel, Stop, Discard), never a silent close: a job ends only by its own keys, as at the unit
+function jobSheet() {
+    let sheet = document.getElementById("job-sheet");
     if (sheet === null) {
-        sheet = element("dialog", {id: "calibration-sheet", class: "sheet wizard",
-                                     "aria-labelledby": "calibration-sheet-title"});
+        sheet = element("dialog", {id: "job-sheet", class: "sheet wizard", "aria-labelledby": "job-sheet-title"});
         sheet.addEventListener("cancel", (event) => {
             event.preventDefault();
             const out = sheet.querySelector("[data-out]");
@@ -160,7 +167,7 @@ function calibrationSheet() {
                 out.click();
             }
         });
-        // A browser may close it on Esc all the same (one with no click on the page yet): while its part runs it opens
+        // A browser may close it on Esc all the same (one with no click on the page yet): while its job runs it opens
         // again, so a step with no way out by Esc (the result) is not left unseen
         sheet.addEventListener("close", () => {
             if (sheet.dataset.running === "yes") {
@@ -170,6 +177,256 @@ function calibrationSheet() {
         document.body.append(sheet);
     }
     return sheet;
+}
+
+// A step of a job (by its path) shown in the sheet, opened if it was not; or the sheet closed as that job ended, never
+// over another job's step
+function showJobSheet(path, title, card) {
+    const sheet = jobSheet();
+    sheet.replaceChildren(element("h2", {id: "job-sheet-title", class: "sheet-title"}, title), card);
+    sheet.dataset.running = "yes";
+    sheet.dataset.job = path;
+    if (!sheet.open) {
+        sheet.showModal();
+    }
+}
+
+function hideJobSheet(path) {
+    const sheet = jobSheet();
+    if (sheet.dataset.job !== path) {
+        return;
+    }
+    sheet.dataset.running = "";
+    sheet.dataset.step = "";
+    if (sheet.open) {
+        sheet.close();
+    }
+}
+
+// What changes within a step, drawn into the sheet's card in place, never by rebuilding it, so no key is replaced
+// under a finger: each value by its element's data-live name; "bar" a width
+function liveInto(values) {
+    const sheet = jobSheet();
+    for (const [name, value] of Object.entries(values)) {
+        const at = sheet.querySelector(`[data-live="${name}"]`);
+        if (at === null || value === undefined) {
+            continue;
+        }
+        if (name === "bar") {
+            at.style.width = value;
+        } else if (at.textContent !== value) {
+            at.textContent = value;
+        }
+    }
+}
+
+// A step's key, and a step's way out, which Esc does too
+function jobButton(text, kind, act) {
+    return element("button", {class: kind, type: "button", onclick: act}, text);
+}
+
+function jobOut(text, kind, act) {
+    const key = jobButton(text, kind, act);
+    key.dataset.out = "";
+    return key;
+}
+
+// The calibration's fill: half a turn from now asked while the key is held, more often than it takes to pour (a
+// quarter second at the fill's 2 rev/s), so it pours steadily through a late reply; the unit extends a pour, never
+// adds to it, so the tube stops within a quarter second of the release
+const CALIBRATION = "/api/v1/calibration";
+const POUR_TURNS = 0.5;
+const POUR_EVERY_MS = 150;
+
+// The fill's key: pours while it is held (a finger, the mouse, or Space and Enter), never after; a step that replaces
+// it under the finger stops it too
+function holdToPour() {
+    const key = element("button", {class: "action ghost hold", type: "button"}, "Hold to dispense");
+    let timer = null;
+    const end = () => {
+        if (timer !== null) {
+            clearInterval(timer);
+            timer = null;
+        }
+        key.classList.remove("held");
+    };
+    const pour = () => {
+        if (!key.isConnected) {
+            end();
+            return;
+        }
+        api("POST", `${CALIBRATION}/pour`, {turns: POUR_TURNS});
+    };
+    const begin = (event) => {
+        event.preventDefault();
+        if (timer === null) {
+            key.classList.add("held");
+            pour();
+            timer = setInterval(pour, POUR_EVERY_MS);
+        }
+    };
+    key.addEventListener("pointerdown", begin);
+    // A finger lifted or slid off the key, or the page left: the pour stops
+    for (const name of ["pointerup", "pointercancel", "pointerleave", "blur"]) {
+        key.addEventListener(name, end);
+    }
+    key.addEventListener("keydown", (event) => {
+        if ((event.key === " " || event.key === "Enter") && !event.repeat) {
+            begin(event);
+        }
+    });
+    key.addEventListener("keyup", (event) => {
+        if (event.key === " " || event.key === "Enter") {
+            end();
+        }
+    });
+    key.addEventListener("contextmenu", (event) => event.preventDefault());
+    return key;
+}
+
+// An adjust's key by its job: the turn of the knob at the unit is held here (the calibration's fill)
+const STEP_ADJUST = {[CALIBRATION]: holdToPour};
+
+// The unit's jobs, from its index (ADR-020, gate 3): each by its activity, with its title, word, path and whether it
+// has steps; read once, and again when the unit starts afresh
+let unitJobs = [];
+
+async function readJobs() {
+    const index = await api("GET", "/api/v1");
+    if (index.ok) {
+        unitJobs = index.data.jobs || [];
+    }
+}
+
+function jobOf(activity) {
+    return unitJobs.find((job) => job.activity === activity) || null;
+}
+
+function jobAt(path) {
+    return unitJobs.find((job) => job.path === path) || {title: "", path, steps: true};
+}
+
+// The step's card, as the unit's view says it: its title, its lines (an ask's, or the line under a figure), the
+// web's sentence, the figure, a result's lines, and its keys: the way out at the left, the answer at the right
+function stepCard(job, view, act) {
+    const step = view.step;
+    const card = element("div", {class: "step-card", "aria-live": "polite"});
+    card.append(element("div", {class: "status"}, element("span", {}, step.title)));
+    const figured = step.kind === "wait" || step.kind === "adjust";
+    if (figured && step.figure !== null) {
+        card.append(element("div", {class: "figure-line"},
+                            element("span", {class: step.unit === "%" ? "figure short" : "figure", "data-live": "figure"}),
+                            element("span", {class: "unit"}, step.unit || "")));
+        if (step.unit === "%") {
+            card.append(element("div", {class: "bar"}, element("i", {"data-live": "bar"})));
+        }
+    }
+    const lines = figured ? step.lines.slice(0, 1) : step.lines;
+    if (figured) {
+        card.append(element("p", {class: "field-help", "data-live": "line"}));
+    } else if (lines.length) {
+        card.append(element("p", {class: "step-lines"}, ...lines.flatMap((text, idx) =>
+            idx ? [element("br"), text] : [text])));
+    }
+    if (step.help) {
+        card.append(element("p", {class: "field-help"}, step.help));
+    }
+    if (step.kind === "adjust" && STEP_ADJUST[job.path]) {
+        card.append(STEP_ADJUST[job.path]());
+    }
+    for (const row of step.rows) {
+        card.append(row.bold ? element("h3", {class: "fields-title"}, row.label) : line(row.label, row.value));
+    }
+    if (step.note) {
+        card.append(element("p", {class: "field-help"}, `${step.note}.`));
+    }
+    const keys = [];
+    if (step.out !== null) {
+        // A result's way out asks first, in the screen's words, and Esc does not take it: it is no way out there
+        keys.push(step.kind === "result" ?
+            jobButton(step.out, "ghost", async () => {
+                if (await confirmAction(step.discard, "", step.out, "Cancel", true)) {
+                    act.stop();
+                }
+            }) :
+            jobOut(step.out, step.out === "Stop" ? "action halt" : "ghost", act.stop));
+    }
+    if (step.key !== null) {
+        keys.push(jobButton(step.key, "action go", () => act.answer(step.answer)));
+    }
+    card.append(element("div", {class: keys.length === 1 ? "pair one" : "pair"}, ...keys));
+    return card;
+}
+
+// What changes within a step: its figure, the line under it, a share's bar
+function stepLive(step) {
+    if (step.kind !== "wait" && step.kind !== "adjust") {
+        return {};
+    }
+    return {figure: step.figure || "", line: step.lines[0] || "", bar: step.unit === "%" ? `${step.figure}%` : undefined};
+}
+
+/*
+ * A job with steps followed in the sheet over the page: its view read every half second while it runs, each step drawn
+ * from it, built again only for a new step or new words. options.shows(view): whether this page shows it (a powder's
+ * page, its own powder's); options.answered(word): after an answer was taken; options.ended(): once it has ended.
+ * One follower a job: a later one takes it over
+ */
+function followSteps(job, options = {}) {
+    const path = `${job.path}/view`;
+    const owner = options.owner || document.body;
+    const act = {
+        answer: async (word) => {
+            const reply = await api("POST", `${job.path}/answer`, {answer: word});
+            if (!reply.ok) {
+                refusal(reply, word === "save" ? "Not kept" : "Not done");
+                return;
+            }
+            options.answered && options.answered(word);
+            poll();
+        },
+        stop: async () => {
+            const reply = await api("POST", `${job.path}/stop`, {});
+            reply.ok ? poll() : refusal(reply, "Not stopped");
+        },
+    };
+    const poll = async () => {
+        if (!ownsJobPoll(path, owner) || (options.page && pageShown !== options.page)) {
+            if (ownsJobPoll(path, owner)) {
+                stopJobPoll(path);
+            }
+            return;
+        }
+        const reply = await api("GET", path);
+        if (!reply.ok) {
+            return;         // the link's banner says the unit was not reached; the sheet stays as it is
+        }
+        const view = reply.data;
+        if (!view.running) {
+            stopJobPoll(path);
+            hideJobSheet(job.path);
+            options.ended && options.ended();
+            return;
+        }
+        if (view.step === null || (options.shows && !options.shows(view))) {
+            hideJobSheet(job.path);
+            return;
+        }
+        const sheet = jobSheet();
+        const step = view.step;
+        const words = JSON.stringify({...step, figure: null, lines: stepLive(step).line === undefined ? step.lines :
+                                      null, part: view.part, of: view.of});
+        if (sheet.dataset.job !== job.path || sheet.dataset.step !== words || !sheet.open) {
+            showJobSheet(job.path, job.title, stepCard(job, view, act));
+            sheet.dataset.step = words;
+        }
+        liveInto(stepLive(step));
+    };
+    if (!ownsJobPoll(path, owner)) {
+        stopJobPoll(path);
+        jobPolls[path] = {timer: setInterval(poll, 500), owner, period: 500};
+        poll();
+    }
 }
 
 const known = (value) => value !== null && value !== undefined;
@@ -183,32 +440,19 @@ function msText(ms) {
     return known(ms) ? `${(ms / 1000).toFixed(2)} s` : "Not done";
 }
 
-function rps(speed) {
-    return known(speed) ? `${speed} rev/s` : "Not done";
-}
-
 function line(label, value) {
     return element("div", {class: "field inline"}, element("span", {}, label), element("output", {}, value));
 }
 
-// What changes within a step, as the unit says it: drawn into the step's card in place, never by rebuilding it
-function liveValues(cal) {
-    const live = {};
-    if (["zeroing", "fill"].includes(cal.step)) {
-        live.figure = cal.weight.toFixed(2);
-    }
-    if (cal.step === "running") {
-        live.figure = String(cal.progress);
-        live.note = cal.line;
-        live.bar = `${cal.progress}%`;
-    }
-    return live;
+function stopCalibrationPoll() {
+    stopJobPoll(CALIBRATION);
+    stopJobPoll(`${CALIBRATION}/view`);
 }
 
 /*
- * The calibration's cards, and its parts' steps in the sheet over the page (calibrationSheet). In Settings (no
- * options): the cup's and the scale's cards with their records and Calibrate buttons, and where a powder is
- * calibrated. On a powder's page ({profile, page: "powders", start, saved}): start, the page's own button among the
+ * The calibration's cards (ADR-009 step 1), its parts' steps in the job's sheet over the page (followSteps). In
+ * Settings (no options): the cup's and the scale's cards with their records and Calibrate buttons, and where a powder
+ * is calibrated. On a powder's page ({profile, page: "powders", start, saved}): start, the page's own button among the
  * powder's actions, which starts it and is off while any part runs; saved() once its records are kept, so its form
  * shows them. The sheet opens with a part's first step, and by itself while a part started elsewhere runs (on a
  * powder's page, that powder's), and closes when the part has ended
@@ -217,183 +461,32 @@ function drawCalibration(options = {}) {
     const forPowder = options.profile !== undefined;
     const page = options.page || "settings";
     const box = element("div", {class: "calibration"});
-    let drawnKey = null;                // the step and the records the cards were built for
-    const send = async (method, path, body, refused = "Not done") => {
-        const reply = await api(method, path, body);
-        reply.ok ? draw(reply.data) : refusal(reply, refused);
-        if (reply.ok && path.endsWith("/save") && options.saved) {
-            options.saved();
+    let drawnKey = null;                // the records and the state the cards were built for
+    const follow = () => followSteps(jobAt(CALIBRATION), {
+        owner: box, page,
+        shows: (view) => !forPowder || (view.part === "powder" && view.of === options.profile),
+        answered: (word) => word === "save" && options.saved && options.saved(),
+        ended: () => refresh(),
+    });
+    const start = async (body) => {
+        const reply = await api("POST", `${CALIBRATION}/start`, body);
+        if (!reply.ok) {
+            refusal(reply, "Not done");
+            return;
         }
-    };
-    const answer = (word) => send("POST", `${CALIBRATION}/answer`, {answer: word});
-    const stop = () => send("POST", `${CALIBRATION}/stop`, {});
-    const button = (text, kind, act) => element("button", {class: kind, type: "button", onclick: act}, text);
-    const out = (text, kind, act) => {       // a step's way out, which Esc does too
-        const key = button(text, kind, act);
-        key.dataset.out = "";
-        return key;
-    };
-    const cancel = () => out("Cancel", "ghost", stop);
-    // The fill's key: pours while it is held (a finger, the mouse, or Space and Enter), never after; a step that
-    // replaces it under the finger stops it too
-    const holdToPour = () => {
-        const key = element("button", {class: "action ghost hold", type: "button"}, "Hold to dispense");
-        let timer = null;
-        const end = () => {
-            if (timer !== null) {
-                clearInterval(timer);
-                timer = null;
-            }
-            key.classList.remove("held");
-        };
-        const pour = () => {
-            if (!key.isConnected) {
-                end();
-                return;
-            }
-            api("POST", `${CALIBRATION}/pour`, {turns: POUR_TURNS});
-        };
-        const begin = (event) => {
-            event.preventDefault();
-            if (timer === null) {
-                key.classList.add("held");
-                pour();
-                timer = setInterval(pour, POUR_EVERY_MS);
-            }
-        };
-        key.addEventListener("pointerdown", begin);
-        // A finger lifted or slid off the key, or the page left: the pour stops
-        for (const name of ["pointerup", "pointercancel", "pointerleave", "blur"]) {
-            key.addEventListener(name, end);
-        }
-        key.addEventListener("keydown", (event) => {
-            if ((event.key === " " || event.key === "Enter") && !event.repeat) {
-                begin(event);
-            }
-        });
-        key.addEventListener("keyup", (event) => {
-            if (event.key === " " || event.key === "Enter") {
-                end();
-            }
-        });
-        key.addEventListener("contextmenu", (event) => event.preventDefault());
-        return key;
-    };
-
-    const jobCard = (cal) => {
-        const card = element("div", {class: "calibration-job", "aria-live": "polite"});
-        const head = (status) => card.append(element("div", {class: "status"}, element("span", {}, status)));
-        const figure = (unit) => card.append(
-            element("div", {class: "figure-line"}, element("span", {class: unit === "%" ? "figure short" : "figure",
-                                                                    "data-live": "figure"}),
-                    element("span", {class: "unit"}, unit)));
-        const note = (text) => card.append(element("p", {class: "field-help", "data-live": text ? null : "note"},
-                                                   text || ""));
-        // A step's keys side by side at the sheet's foot; a step with one key gives it the whole width
-        const actions = (...buttons) => card.append(element("div", {class: buttons.length === 1 ? "pair one" : "pair"},
-                                                            ...buttons));
-        const powder = cal.profile_name;
-        const named = {cup: "The cup", scale: "The scale", powder}[cal.part];
-        switch (cal.step) {
-        case "cup_on":
-            head("Put the empty cup on the scale");
-            note({powder: `With ${powder} in the hopper: it is what is calibrated.`,
-                  scale: "With powder in the hopper: its runs pour it."}[cal.part] || "To catch the powder.");
-            // The key as the screen's: Next where nothing turns yet, Start where the motors start
-            actions(cancel(), button(cal.part === "cup" ? "Next" : "Start", "action go", () => answer("next")));
-            break;
-        case "zeroing":
-            head("Zeroing");
-            figure();
-            actions(cancel());
-            break;
-        case "fill":
-            // As at the unit, where the knob pours (the owner, 2026-11-25): the key pours while held
-            head("Fill the cup");
-            figure();
-            card.append(holdToPour());
-            actions(cancel(), button("It's full", "action go", () => answer("full")));
-            break;
-        case "keep":
-            head(`It holds ${weightText(cal.capacity)}`);
-            note("Keep it as the cup's capacity? No pour of a calibration passes it.");
-            actions(cancel(), button("Keep", "action go", () => answer("keep")));
-            break;
-        case "empty":
-            head("Empty the cup");
-            note("Then put it back on the scale.");
-            actions(button("Done", "action go", () => answer("done")));
-            break;
-        case "running":
-            head("Calibrating");
-            figure("%");
-            card.append(element("div", {class: "bar"}, element("i", {"data-live": "bar"})));
-            note();
-            actions(out("Stop", "action halt", stop));
-            break;
-        case "paused":
-            head("Empty the cup");
-            note(`${cal.line}. Empty it, put it back, then go on.`);
-            actions(out("Stop", "action halt", stop), button("Go on", "action go", () => answer("go_on")));
-            break;
-        case "result": {
-            const result = cal.result;
-            head(`${named}: done`);
-            if (cal.part === "scale") {
-                const lag = result.lag;
-                card.append(line("Settle time", known(result.settle_ms) ? msText(result.settle_ms) : "Not found"),
-                            line("Lag, slow flow", lag.length ? msText(lag[0].ms) : "Not found"),
-                            line("Lag, fast flow", lag.length ? msText(lag[lag.length - 1].ms) : "Not found"));
-                // What Keep writes into the charge's steady and zero margins, only when it writes them (at most 1)
-                if (known(result.margin) && result.margin <= 1) {
-                    card.append(line("Charge margins", result.margin.toFixed(3)));
-                }
-            } else {
-                card.append(line("Fine minimum", known(result.fine_min_speed_rps) ? rps(result.fine_min_speed_rps) :
-                                                 "Not found"),
-                            line("Was", rps(result.was.fine_min_speed_rps)),
-                            line("Fine weight a turn", known(result.fine_weight_per_turn) ?
-                                                       result.fine_weight_per_turn.toFixed(3) : "Not found"),
-                            line("Coarse minimum", known(result.coarse_min_speed_rps) ?
-                                                   rps(result.coarse_min_speed_rps) : "Not found"),
-                            line("Was", rps(result.was.coarse_min_speed_rps)));
-            }
-            card.append(line("Took", `${(result.elapsed_s / 60).toFixed(1)} min, ${result.poured.toFixed(0)}`));
-            if (result.failure) {
-                note(`${result.failure}.`);
-            }
-            // Discard asks first, in the screen's words, and Esc does not discard: it is no way out here (the PR's
-            // review, U3)
-            actions(button("Discard", "ghost", async () => {
-                        if (await confirmAction("Discard what was found?", "", "Discard", "Cancel", true)) {
-                            stop();
-                        }
-                    }),
-                    button(cal.part === "scale" ? "Keep" : "Save", "action go",
-                           () => send("POST", `${CALIBRATION}/save`, {}, "Not kept")));
-            break;
-        }
-        case "failed":
-            // Said as a failure, never as something kept, as the 12864 says it
-            head("Not calibrated");
-            note(`${cal.failure}. Nothing changed.`);
-            actions(button("OK", "action go", () => answer("done")));
-            break;
-        }
-        return card;
+        draw(reply.data);
     };
 
     const cards = (cal) => {
         const busy = cal.state !== "idle";
-        const start = (part, text, extra = {}) =>
-            element("button", {class: "ghost", type: "button", disabled: busy,
-                               onclick: () => send("POST", `${CALIBRATION}/start`, {part, ...extra})}, text);
+        const startKey = (part, text) =>
+            element("button", {class: "ghost", type: "button", disabled: busy, onclick: () => start({part})}, text);
         if (forPowder) {
             return [];          // its start is the page's own button (options.start)
         }
         const {cup, scale} = cal.records;
         const lag = scale.lag;
-        const slot = (part, text) => element("div", {class: "field"}, start(part, text));
+        const slot = (part, text) => element("div", {class: "field"}, startKey(part, text));
         return [
             element("div", {class: "fields"}, element("h3", {class: "fields-title"}, "Cup"),
                     line("Capacity", weightText(cup.capacity)),
@@ -412,69 +505,27 @@ function drawCalibration(options = {}) {
     };
 
     if (options.start) {
-        options.start.onclick = () => send("POST", `${CALIBRATION}/start`, {part: "powder", profile: options.profile});
+        options.start.onclick = () => start({part: "powder", profile: options.profile});
     }
     const draw = (cal) => {
         if (options.start) {
             options.start.disabled = cal.state !== "idle";
         }
-        // A powder's page shows its own powder's job alone
-        const running = cal.state === "running" && cal.step !== null &&
-                        (!forPowder || (cal.part === "powder" && cal.profile === options.profile));
-        // Built again only for a new step or new records; within a step its figures change in place, so a button is
-        // never replaced under a finger
-        const key = JSON.stringify({step: running && [cal.part, cal.step, cal.capacity, cal.failure],
-                                    state: cal.state, part: cal.part, profile: cal.profile, records: cal.records});
-        const sheet = calibrationSheet();
+        const key = JSON.stringify({state: cal.state, records: cal.records});
         if (key !== drawnKey) {
             drawnKey = key;
             box.replaceChildren(...cards(cal));
-            if (running) {
-                const title = {cup: "Calibrate the cup", scale: "Calibrate the scale",
-                               powder: `Calibrate ${cal.profile_name}`}[cal.part];
-                sheet.replaceChildren(element("h2", {id: "calibration-sheet-title", class: "sheet-title"}, title),
-                                      jobCard(cal));
-                sheet.dataset.running = "yes";
-                if (!sheet.open) {
-                    sheet.showModal();
-                }
-            } else {
-                sheet.dataset.running = "";
-                if (sheet.open) {
-                    sheet.close();
-                }
-            }
         }
-        if (running) {
-            for (const [name, value] of Object.entries(liveValues(cal))) {
-                const at = sheet.querySelector(`[data-live="${name}"]`);
-                if (at === null) {
-                    continue;
-                }
-                if (name === "bar") {
-                    at.style.width = value;
-                } else if (at.textContent !== value) {
-                    at.textContent = value;
-                }
-            }
+        // A part running, started here, on the unit's screen or in another browser: its steps in the sheet
+        if (cal.state !== "idle") {
+            box.isConnected ? follow() : setTimeout(follow, 0);
         }
-        // One view polls at a time: the one on the page takes the poll over from any drawn before it. It polls with no
-        // part running too, so a part started on the unit's screen or another browser is seen within 2 s. A view drawn
-        // before its page is shown (a page is read whole, then shown) takes it once shown; one never shown, never
-        const period = cal.state !== "idle" ? 500 : 2000;
-        const follow = () => {
-            if (box.isConnected && (calibrationOwner !== box || calibrationPeriod !== period)) {
-                stopCalibrationPoll();
-                calibrationOwner = box;
-                calibrationPeriod = period;
-                calibrationTimer = setInterval(refresh, period);
-            }
-        };
-        box.isConnected ? follow() : setTimeout(follow, 0);
+        // The cards poll every 2 s, so a part started elsewhere is seen
+        followJob(CALIBRATION, box, 2000, refresh);
     };
     const refresh = async () => {
         if (pageShown !== page || (drawnKey !== null && !box.isConnected)) {
-            if (calibrationOwner === box || pageShown !== page) {
+            if (ownsJobPoll(CALIBRATION, box) || pageShown !== page) {
                 stopCalibrationPoll();
             }
             return;

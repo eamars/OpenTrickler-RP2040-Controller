@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "activity.h"
+#include "job_steps.h"
 
 typedef enum {
     UPDATE_IDLE = 0,
@@ -159,6 +160,8 @@ uint32_t update_running_block(void);
  * @return the form to go back to
  */
 uint8_t update_mode_menu(void);
+// The update as a job (ADR-020, gate 3): one screen, no steps
+extern const job_desc_t update_job;
 
 /**
  * @brief The console's `update`: `update` gives the slots and the job, `update try` restarts into a trial of the

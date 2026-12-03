@@ -73,3 +73,27 @@ The owner: "Approve." (the order of the gates, README). Gate 1's plan, the READM
 At the owner's word: "Yes, draft it". Read in the code at `6096688e`, nothing changed, no unit. The calibration's steps are said in three places: `calibration.c` (which answer each step takes), the menu (`screen_calibration`, `calibration_answer_label`, `calibration_left_label`, `calibration_key`) and the web (`jobCard`), the web in words of its own; its result's lines twice, labelled differently; its result's scroll by code of its own beside the notes pages'. `GET /api/v1/calibration` is described in api_v1.md and not in the assistant's guide. The design is in the README, "Gate 3's design": a job's steps as a table in its module, four kinds of step the 12864 already draws, one view that the menu, the API (`view`, every field kept) and the web read, the jobs' list for the strip, one discard dialog. The one visible change, the web's calibration in the screen's words, is for the owner's word.
 
 Approved by the owner the same day: "Approve", the web's calibration in the screen's words with it. Built on `adr020_gate3`, from main.
+
+## Gate 3, 2026-12-04: one description of a job, the calibration on it (D2, D5, D6)
+
+Branch `adr020_gate3`, from main. Nothing touched a unit (the owner's word of the day). Built as the design says, with three departures, each below.
+
+**Built:**
+- `services/job_steps`: a step's kind (ask, wait, adjust, result), its words as the 12864 shows them, its way out and its answer; a job's flows of steps; the view a job fills; every job registered by `jobs_register`, with steps or not.
+- The calibration's three parts as tables (`calibration_steps.c`); `calibration_view()` fills the step now, the result's lines moved from the menu into it; the answer checked against the step's own key (`calibration_job_answer`), its table in `calibration_answer` gone.
+- The menu: `screen_steps` and `steps_key` for any job with steps, in place of `screen_calibration`, `calibration_key` and their labels; the result scrolls by the notes pages' own code (`notes_key`, taken out of `page_kind_key`); one discard dialog (`discard`), its title and question the running job's (D6). One weight's text for the menu and a job's view (`charge_mode_weight_text`).
+- The API: `GET /api/v1/calibration/view`, the step in the screen's words; `answer` takes `save` at the result; the index lists the unit's jobs (`jobs`).
+- The web: a step drawn from the view in the job's sheet (`stepCard`, `followSteps`), in place of `jobCard`; gate 1's shared sheet and poll taken in; the strip from the index's jobs, a job with steps opening its sheet over any page (D5).
+
+**Departures from the design:**
+- **The view is a path of its own,** not a field of the calibration's reply: with it, a powder's result came to some 1,790 bytes, past a reply's 1,536 (`HTTP_SERVER_REPLY_MAX`). The web reads the view every half second while a part runs and the calibration every 2 s for its cards.
+- **The result's title is reached by the knob:** the notes pages' scroll focuses the title when turned up past the top, and a click there asks the discard question. The calibration's own scroll did not; the picture at rest is the same.
+- **The flash:** the design said "about what it saves". Measured, the Pico W's image is 957.3 KB, 4.8 KB more than main's 952.5 (the page 199 bytes more gzipped; the API 2.7 KB more, the view's writer and the jobs' list; the calibration's tables and view in, the menu 2.3 KB less). The table check went into the PC build's test rather than the image (1.5 KB). The saving is the walk's and the plugs' check, which add tables and words, not code (gates 5 and 6).
+
+**Checked:**
+- built for the Pico W, the Pico 2 W (944.3 KB) and the ESP32-S3-Pico, no new warning; `module_graph.py` VERDICT PASS;
+- `host_test.py` VERDICT PASS: the calibration's tables checked whole, a broken table found; `tests/web_test_steps.json` is the firmware's tables, compared on each run (`--write-steps` writes it);
+- on the stand-in, the pane shown, every step of the three parts from the view: the cup's (Next, its zero, the fill's Hold to dispense and the figure moving, It's full, Keep, Done, the capacity kept); the scale's (Start, Calibrating with its bar, the result's lines, Discard asking "Discard what was found?", nothing kept); a powder's (its page's start, another powder's part not shown there, the pause and Go on, the result as "Fine tube: Minimum, Was, A turn", Save storing its speeds) and a failing one ("Not calibrated", OK). Off its page the strip said "Calibrating", and its Open brought the sheet with its figure live. No script error.
+- The discard dialog's picture renamed `page_discard.png` in both baselines: its words and keys unchanged.
+
+**Left for the gate, at the bench with the owner's word:** each part run with `screen` and `snap` at every step, before the change and after, the same; `menu_tour --compare` (the discard dialog under its new name) and `reach`; `api_check`, with the view read twice and `answer save` refused at another step. Then the gate's PR.

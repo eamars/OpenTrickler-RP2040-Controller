@@ -729,7 +729,127 @@ static void api_v1_calibration_start(const http_server_request_t *request, http_
 }
 
 
-// POST /api/v1/calibration/answer: {"answer": "next"|"full"|"keep"|"done"|"go_on"}
+/*
+ * A job's step as the screen shows it (ADR-020, gate 3; job_steps.h): GET <the job's path>/view, the same for every
+ * job with steps. Whether it runs, its part and what the part is of (a powder's id), and the step: its kind, its words
+ * with the job's values put in, its keys, and at a result its lines and the job's discard question
+ */
+static const job_desc_t *api_job_at(const char *path, const char *tail) {
+    for (size_t idx = 0; job_steps_at(idx) != NULL; idx += 1) {
+        const job_desc_t *job = job_steps_at(idx);
+        size_t length = strlen(job->path);
+        if (job_steps_has_steps(job) && strncmp(path, job->path, length) == 0 && strcmp(path + length, tail) == 0) {
+            return job;
+        }
+    }
+    return NULL;
+}
+
+
+// Words, or null for none or empty
+static void write_words_or_null(char *out, size_t room, size_t *len, const char *text) {
+    write_name_or_null(out, room, len, text != NULL && text[0] != '\0' ? text : NULL);
+}
+
+
+static void write_job_view(char *out, size_t room, size_t *len, const job_desc_t *job) {
+    static const char *const kinds[] = {"ask", "wait", "adjust", "result"};
+    job_view_t view;
+    job->view(&view);
+    const job_step_t *step = view.step;
+    bool running = activity_get() == job->activity;
+    http_json_raw(out, room, len, "{\"running\":");
+    http_json_bool(out, room, len, running);
+    http_json_raw(out, room, len, ",\"part\":");
+    write_words_or_null(out, room, len, running ? view.part : NULL);
+    http_json_raw(out, room, len, ",\"of\":");
+    if (running && view.of >= 0) {
+        http_json_integer(out, room, len, view.of);
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    http_json_raw(out, room, len, ",\"step\":");
+    if (!running || step == NULL) {
+        http_json_raw(out, room, len, "null}");
+        return;
+    }
+    http_json_raw(out, room, len, "{\"name\":");
+    http_json_string(out, room, len, step->name);
+    http_json_raw(out, room, len, ",\"kind\":");
+    http_json_string(out, room, len, kinds[step->kind]);
+    http_json_raw(out, room, len, ",\"title\":");
+    http_json_string(out, room, len, job_steps_title(&view));
+    http_json_raw(out, room, len, ",\"lines\":[");
+    char line[JOB_VIEW_NOTE];
+    for (int idx = 0; job_steps_line(step, idx, view.text, line, sizeof(line)); idx += 1) {
+        if (idx > 0) {
+            http_json_raw(out, room, len, ",");
+        }
+        http_json_string(out, room, len, line);
+    }
+    http_json_raw(out, room, len, "],\"figure\":");
+    write_words_or_null(out, room, len, view.figure);
+    http_json_raw(out, room, len, ",\"unit\":");
+    write_words_or_null(out, room, len, view.unit);
+    http_json_raw(out, room, len, ",\"rows\":[");
+    for (uint8_t idx = 0; idx < view.row_count; idx += 1) {
+        http_json_raw(out, room, len, idx > 0 ? ",{\"label\":" : "{\"label\":");
+        http_json_string(out, room, len, view.row_label[idx]);
+        http_json_raw(out, room, len, ",\"value\":");
+        http_json_string(out, room, len, view.row_value[idx]);
+        http_json_raw(out, room, len, ",\"bold\":");
+        http_json_bool(out, room, len, view.row_bold[idx]);
+        http_json_raw(out, room, len, "}");
+    }
+    http_json_raw(out, room, len, "],\"note\":");
+    write_words_or_null(out, room, len, view.note);
+    http_json_raw(out, room, len, ",\"out\":");
+    write_words_or_null(out, room, len, step->out);
+    http_json_raw(out, room, len, ",\"key\":");
+    write_words_or_null(out, room, len, step->key);
+    http_json_raw(out, room, len, ",\"answer\":");
+    write_words_or_null(out, room, len, step->answer);
+    http_json_raw(out, room, len, ",\"help\":");
+    write_words_or_null(out, room, len, step->help);
+    http_json_raw(out, room, len, ",\"discard\":");
+    write_words_or_null(out, room, len, step->kind == JOB_STEP_RESULT ? job->discard : NULL);
+    http_json_raw(out, room, len, "}}");
+}
+
+
+static void api_v1_get_job_view(const http_server_request_t *request, http_server_reply_t *reply) {
+    const job_desc_t *job = api_job_at(request->path, "/view");
+    if (job == NULL) {
+        http_server_reply_error(reply, 404, "not_found", "no such job");
+        return;
+    }
+    size_t room;
+    char *out = http_server_reply_buffer(reply, &room);
+    size_t len = 0;
+    write_job_view(out, room, &len, job);
+    api_send(reply, 200, room, len);
+}
+
+
+// Each job's view, at its path: the paths kept until a restart, as every route's
+static char job_view_paths[JOB_STEPS_MAX][48];
+
+static bool api_v1_job_routes(void) {
+    bool ok = true;
+    for (size_t idx = 0; idx < JOB_STEPS_MAX && job_steps_at(idx) != NULL; idx += 1) {
+        const job_desc_t *job = job_steps_at(idx);
+        if (job_steps_has_steps(job)) {
+            snprintf(job_view_paths[idx], sizeof(job_view_paths[idx]), "%s/view", job->path);
+            ok = ok && http_server_add_route(HTTP_SERVER_GET, job_view_paths[idx], api_v1_get_job_view);
+        }
+    }
+    return ok;
+}
+
+
+// POST /api/v1/calibration/answer: {"answer": "next"|"full"|"keep"|"done"|"go_on"|"save"}, the step's own answer
+// (calibration_steps.c); "save" at the result keeps what was found, as /save
 static void api_v1_calibration_answer(const http_server_request_t *request, http_server_reply_t *reply) {
     static const char *const allowed[] = {"answer"};
     http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
@@ -743,12 +863,16 @@ static void api_v1_calibration_answer(const http_server_request_t *request, http
         api_error(reply, 400, "wrong_type", "answer", "answer is a word, and is given", NULL);
         return;
     }
-    switch (calibration_answer(word, ACTIVITY_BY_API)) {
-        case CALIBRATION_ANSWER_OK:
+    char why[128];
+    switch (calibration_job.answer(word, ACTIVITY_BY_API, why, sizeof(why))) {
+        case JOB_ANSWER_OK:
             reply_calibration(reply, 200);
             return;
-        case CALIBRATION_ANSWER_NO_JOB:
+        case JOB_ANSWER_NO_JOB:
             api_error(reply, 409, "not_running", NULL, "no calibration runs: start a part first", NULL);
+            return;
+        case JOB_ANSWER_REFUSED:
+            api_error(reply, 409, "not_kept", NULL, why, NULL);
             return;
         default:
             api_error(reply, 409, "not_now", "answer", "not an answer at this step: read step", NULL);
@@ -2577,6 +2701,7 @@ bool api_v1_commands_init(void) {
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/pour", api_v1_calibration_pour);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/save", api_v1_calibration_save);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/stop", api_v1_calibration_stop);
+    ok = ok && api_v1_job_routes();
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/events", api_v1_get_events);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/events/stream", api_v1_get_events_stream);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/debug/routes", api_v1_get_routes);

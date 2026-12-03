@@ -644,39 +644,67 @@ calibration_start_result_t calibration_request_start(calibration_part_t part, in
 }
 
 
-calibration_answer_result_t calibration_answer(const char *answer, activity_by_t by) {
-    static const struct {
-        const char *word;
-        answer_t answer;
-        calibration_step_t step;
-    } answers[] = {
-        {"next", ANSWER_NEXT, CALIBRATION_STEP_CUP_ON},
-        {"full", ANSWER_FULL, CALIBRATION_STEP_FILL},
-        {"keep", ANSWER_KEEP, CALIBRATION_STEP_KEEP},
-        {"done", ANSWER_DONE, CALIBRATION_STEP_EMPTY},
-        {"done", ANSWER_DONE, CALIBRATION_STEP_FAILED},
-        {"go_on", ANSWER_GO_ON, CALIBRATION_STEP_PAUSED},
-    };
-    calibration_answer_result_t result = CALIBRATION_ANSWER_NOT_NOW;
-    activity_lock();
-    if (!running) {
-        result = CALIBRATION_ANSWER_NO_JOB;
+// The step a status is at, as its part's flow describes it; NULL at none
+static const job_step_t *step_of(const calibration_status_t *at) {
+    return job_steps_find(job_steps_flow(&calibration_job, calibration_part_name(at->part)),
+                          calibration_step_name(at->step));
+}
+
+
+// What the step's answer tells the job's wait (the result's is its save)
+static answer_t answer_at(calibration_step_t step) {
+    switch (step) {
+        case CALIBRATION_STEP_CUP_ON: return ANSWER_NEXT;
+        case CALIBRATION_STEP_FILL: return ANSWER_FULL;
+        case CALIBRATION_STEP_KEEP: return ANSWER_KEEP;
+        case CALIBRATION_STEP_EMPTY:
+        case CALIBRATION_STEP_FAILED: return ANSWER_DONE;
+        case CALIBRATION_STEP_PAUSED: return ANSWER_GO_ON;
+        default: return ANSWER_NONE;
     }
-    else {
-        for (size_t idx = 0; idx < sizeof(answers) / sizeof(answers[0]); idx += 1) {
-            if (answer != NULL && strcmp(answer, answers[idx].word) == 0 && status.step == answers[idx].step) {
-                answer_given = answers[idx].answer;
-                answer_by = by;
-                result = CALIBRATION_ANSWER_OK;
-                break;
-            }
-        }
+}
+
+
+// The answer checked against the step's own key (calibration_steps.c); at the result it is the save
+job_answer_result_t calibration_job_answer(const char *word, activity_by_t by, char *why, size_t room) {
+    why[0] = '\0';
+    activity_lock();
+    bool run = running;
+    calibration_step_t step = status.step;
+    const job_step_t *at = step_of(&status);
+    activity_unlock();
+    if (!run) {
+        return JOB_ANSWER_NO_JOB;
+    }
+    if (!job_steps_is_answer(at, word)) {
+        return JOB_ANSWER_NOT_NOW;
+    }
+    if (step == CALIBRATION_STEP_RESULT) {
+        return calibration_save(by, why, room) ? JOB_ANSWER_OK : (why[0] != '\0' ? JOB_ANSWER_REFUSED :
+                                                                   JOB_ANSWER_NOT_NOW);
+    }
+    job_answer_result_t result = JOB_ANSWER_NOT_NOW;
+    activity_lock();
+    if (running && status.step == step && answer_at(step) != ANSWER_NONE) {
+        answer_given = answer_at(step);
+        answer_by = by;
+        result = JOB_ANSWER_OK;
     }
     activity_unlock();
-    if (result == CALIBRATION_ANSWER_OK) {
+    if (result == JOB_ANSWER_OK) {
         jobs_wake();
     }
     return result;
+}
+
+
+calibration_answer_result_t calibration_answer(const char *answer, activity_by_t by) {
+    char why[128];
+    switch (calibration_job_answer(answer, by, why, sizeof(why))) {
+        case JOB_ANSWER_OK: return CALIBRATION_ANSWER_OK;
+        case JOB_ANSWER_NO_JOB: return CALIBRATION_ANSWER_NO_JOB;
+        default: return CALIBRATION_ANSWER_NOT_NOW;
+    }
 }
 
 
@@ -876,6 +904,128 @@ void calibration_get_status(calibration_status_t *out) {
     }
     activity_unlock();
     out->weight = scale_get_current_measurement();
+}
+
+
+// A result's line: a label and its value, a heading in bold
+static void view_row(job_view_t *view, bool bold, const char *label, const char *value) {
+    if (view->row_count == JOB_VIEW_ROWS) {
+        return;
+    }
+    snprintf(view->row_label[view->row_count], JOB_VIEW_TEXT, "%s", label);
+    snprintf(view->row_value[view->row_count], JOB_VIEW_TEXT, "%s", value);
+    view->row_bold[view->row_count] = bold;
+    view->row_count += 1;
+}
+
+
+// The result's lines: the scale's records, or the powder's least speeds beside what they were; why an item was not
+// found is the note under them
+static void view_result(job_view_t *view, const calibration_status_t *cal) {
+    char value[JOB_VIEW_TEXT];
+    float seconds;
+    float poured;
+    const char *failure;
+    if (cal->part == CALIBRATION_PART_SCALE) {
+        if (isnan(cal->scale.settle_s)) {
+            snprintf(value, sizeof(value), "Not found");
+        }
+        else {
+            snprintf(value, sizeof(value), "%.2f s", (double) cal->scale.settle_s);
+        }
+        view_row(view, false, "Settle time", value);
+        if (cal->scale.lag_count > 0) {
+            snprintf(value, sizeof(value), "%.2f s", (double) cal->scale.lag_s[0]);
+            view_row(view, false, "Lag, slow flow", value);
+            snprintf(value, sizeof(value), "%.2f s", (double) cal->scale.lag_s[cal->scale.lag_count - 1]);
+            view_row(view, false, "Lag, fast flow", value);
+        }
+        // What Keep writes into the charge's steady and zero margins, only when it writes them
+        float margin;
+        if (calibration_margin_kept(&cal->scale, &margin)) {
+            snprintf(value, sizeof(value), "%.3f", (double) margin);
+            view_row(view, false, "Charge margins", value);
+        }
+        seconds = cal->scale.seconds;
+        poured = cal->scale.poured;
+        failure = cal->scale.failure;
+    }
+    else {
+        const calibration_speeds_record_t *tubes[2] = {&cal->fine, &cal->coarse};
+        const float was[2] = {cal->was_fine_rps, cal->was_coarse_rps};
+        for (int idx = 0; idx < 2; idx += 1) {
+            view_row(view, true, idx == 0 ? "Fine tube" : "Coarse tube", "");
+            if (isnan(tubes[idx]->least_rps)) {
+                snprintf(value, sizeof(value), "Not found");
+            }
+            else {
+                snprintf(value, sizeof(value), "%.2f rev/s", (double) tubes[idx]->least_rps);
+            }
+            view_row(view, false, "Minimum", value);
+            snprintf(value, sizeof(value), "%.2f rev/s", (double) was[idx]);
+            view_row(view, false, "Was", value);
+            if (idx == 0) {
+                // Its weight a turn, kept as step 2's first figure for this powder
+                if (isfinite(cal->fine.stream_per_turn) && cal->fine.stream_per_turn > 0.0f) {
+                    snprintf(value, sizeof(value), "%.3f", (double) cal->fine.stream_per_turn);
+                }
+                else {
+                    snprintf(value, sizeof(value), "Not found");
+                }
+                view_row(view, false, "A turn", value);
+            }
+        }
+        seconds = cal->fine.seconds + cal->coarse.seconds;
+        poured = cal->fine.poured + cal->coarse.poured;
+        failure = cal->fine.failure[0] != '\0' ? cal->fine.failure : cal->coarse.failure;
+    }
+    snprintf(value, sizeof(value), "%.1f min, %.0f", (double) (seconds / 60.0f), (double) poured);
+    view_row(view, false, "Took", value);
+    snprintf(view->note, sizeof(view->note), "%s", failure);
+}
+
+
+void calibration_view(job_view_t *view) {
+    calibration_status_t cal;
+    calibration_get_status(&cal);
+    memset(view, 0, sizeof(*view));
+    view->step = step_of(&cal);
+    view->part = calibration_part_name(cal.part);
+    view->of = (int16_t) (cal.part == CALIBRATION_PART_POWDER ? cal.profile : -1);
+    // A part's own screens have its title: the cup's, the scale's, or the powder's name
+    const char *title = cal.part == CALIBRATION_PART_POWDER && cal.profile >= 0 ?
+                        profile_get_name((uint16_t) cal.profile) :
+                        (cal.part == CALIBRATION_PART_SCALE ? "Scale" : "Cup");
+    snprintf(view->title, sizeof(view->title), "%s", title);
+    switch (cal.step) {
+        case CALIBRATION_STEP_CUP_ON:
+            // The powder calibrated is the one in the hopper
+            snprintf(view->text, sizeof(view->text), "%s", title);
+            break;
+        case CALIBRATION_STEP_ZEROING:
+        case CALIBRATION_STEP_FILL:
+            charge_mode_weight_text(cal.weight, view->figure, sizeof(view->figure));
+            break;
+        case CALIBRATION_STEP_KEEP:
+            charge_mode_weight_text(cal.capacity, view->text, sizeof(view->text));
+            break;
+        case CALIBRATION_STEP_RUNNING:
+            snprintf(view->figure, sizeof(view->figure), "%d", cal.progress);
+            snprintf(view->unit, sizeof(view->unit), "%%");
+            snprintf(view->text, sizeof(view->text), "%s", cal.line);
+            break;
+        case CALIBRATION_STEP_PAUSED:
+            snprintf(view->text, sizeof(view->text), "%s", cal.line);
+            break;
+        case CALIBRATION_STEP_RESULT:
+            view_result(view, &cal);
+            break;
+        case CALIBRATION_STEP_FAILED:
+            snprintf(view->text, sizeof(view->text), "%s", cal.failure);
+            break;
+        default:
+            break;
+    }
 }
 
 
