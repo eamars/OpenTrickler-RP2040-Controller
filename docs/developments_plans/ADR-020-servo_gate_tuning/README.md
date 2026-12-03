@@ -1,6 +1,6 @@
 # ADR-020: the servo gate set up by watching it
 
-Status: **Open** 2026-12-04, at gate 2: the order of the gates around seven fixes of duplication approved by the owner ("Approve."; "Duplication and inconsistency found", below). Gate 1's mock-ups drawn ([progress](progress.md); "Gate 1's design, as drawn", below); the ends as the servo's position decided the same day; the plugs' check proposed ("The plugs the wrong way round", below); the life cycle mapped and four departures from it corrected ("One life cycle", below), the mocks and the stand-in reworked to it the same day (the owner: "Yes, rework them"); seven duplications and inconsistencies found in the code it touches, each with one fix, and the order of the gates proposed around them ("Duplication and inconsistency found", below). Approved 2026-12-04 (the owner: "Approve, but I won't build it tonight."); gate 1 started the same day (the owner: "Start ADR-020 gate 1, the mock-ups. I'm not around today, so I cannot visually test the servo gate. So I want you to keep your test and mockup without touching the hardware yet."). Written 2026-12-03 at the owner's ask ("Propose the servo gate calibration ADR"), from the gate that ADR-008 handed to ADR-009 and that ADR-009 left out ("The servo gate's tuning is not part of ADR-009"). Its first text is in git, `docs/developments_plans/ADR-009-controller_and_tuning/legacy/README.md`, "A gate: the servo gate tuned by eye". Revised 2026-12-04 with the owner's three requirements and four answers (below). Read in the code at `9b74d079` (main).
+Status: **Open** 2026-12-04, at gate 2; gate 3's design drafted for the owner's word ("Gate 3's design", below). The order of the gates around seven fixes of duplication approved by the owner ("Approve."; "Duplication and inconsistency found", below). Gate 1's mock-ups drawn ([progress](progress.md); "Gate 1's design, as drawn", below); the ends as the servo's position decided the same day; the plugs' check proposed ("The plugs the wrong way round", below); the life cycle mapped and four departures from it corrected ("One life cycle", below), the mocks and the stand-in reworked to it the same day (the owner: "Yes, rework them"); seven duplications and inconsistencies found in the code it touches, each with one fix, and the order of the gates proposed around them ("Duplication and inconsistency found", below). Approved 2026-12-04 (the owner: "Approve, but I won't build it tonight."); gate 1 started the same day (the owner: "Start ADR-020 gate 1, the mock-ups. I'm not around today, so I cannot visually test the servo gate. So I want you to keep your test and mockup without touching the hardware yet."). Written 2026-12-03 at the owner's ask ("Propose the servo gate calibration ADR"), from the gate that ADR-008 handed to ADR-009 and that ADR-009 left out ("The servo gate's tuning is not part of ADR-009"). Its first text is in git, `docs/developments_plans/ADR-009-controller_and_tuning/legacy/README.md`, "A gate: the servo gate tuned by eye". Revised 2026-12-04 with the owner's three requirements and four answers (below). Read in the code at `9b74d079` (main).
 
 ## What we want
 
@@ -137,6 +137,79 @@ What is new, all of it: on the web one widget, the range input (requirement 2's 
 - **Gate 6:** the cut (below), and the plugs' check if the owner takes it.
 
 This widens ADR-020 past the gate, as the owner asked: D1 to D3 touch the build, the calibration and every action of the API, each proven on its own before the next.
+
+**Gate 3's design: one description of a job** (drafted 2026-12-04 at the owner's word, "Yes, draft it"; for the owner's word, nothing built). Read in the code at `6096688e` (main).
+
+*What is written more than once today:*
+- **the calibration's steps, three times:**
+  - `calibration.c`: the steps, and which answer each takes (`calibration_answer`'s table);
+  - the menu: each step's title, lines and figure (`screen_calibration`), its keys (`calibration_answer_label`, `calibration_left_label`), what the knob and a click do (`calibration_key`);
+  - the web: `jobCard` in `settings.js` says each step again, in other words. The screen's "Keep it as its capacity?" is the web's "Keep it as the cup's capacity? No pour of a calibration passes it."
+- **the result's lines, twice**, labelled differently:
+  - the menu (`calibration_result_lines`): "Fine tube", then Minimum, Was, A turn;
+  - the web: "Fine minimum", Was, "Fine weight a turn".
+- **the result's scroll:** `calibration_key` scrolls its notes by code of its own, beside the notes pages' own (`page_kind_key`), with a line count of its own (`CALIBRATION_NOTES_LINES`).
+- **the discard dialog:** a page for one job (`page_calibration_discard`; D6).
+- **the strip:** a list written by hand that knows two of the unit's jobs (`STRIP_JOBS`; D5).
+
+*The description.* A job with steps is described once, in its own module, as a setting is: a table of its steps. That covers the calibration's three parts today, and the walk and the plugs' check next. Each step has:
+- **its name**, the API's (`cup_on`, `fill`...), unchanged;
+- **its kind**, one of four screens the 12864 already draws:
+  - **ask**, a dialog: a title, up to three lines, a way out and an answer;
+  - **wait**, a job's screen: a title, the figure and its unit, a line under it, a way out;
+  - **adjust**, a job's screen whose turn acts: the fill's pour, the walk's move. Its click is its answer and Back its way out, the title's "<" (the fill's screen today);
+  - **result**, notes ending in their button: Back asks the job's discard question;
+- **its words**, title and lines as the 12864 shows them, with a value put in by the job where a line has one ("It holds %s");
+- **its keys**: the way out (Cancel, Stop or none) and the answer, which is both the word on the key and the word the API takes;
+- **a sentence for the web alone**, only where the screen's short lines leave something unsaid (the web's notes today), as a setting has its `about`.
+
+A job then is:
+- its name, which is its API's path (`/api/v1/<name>`);
+- its word while it runs ("Calibrating");
+- its discard question ("Discard what was found?", and the walk's "Discard what you set?");
+- its flows, a list of its steps for each part:
+  - the cup: `cup_on`, `zeroing`, `fill`, `keep`, `empty`;
+  - the scale and a powder: `cup_on`, `zeroing`, `running`, `paused`, `result`, `failed`, with their own lines and keys where they differ (Start, not Next; Keep or Save).
+
+What changes within a step comes from one function of the job, which fills a **view**: the step, its figure, its lines' values, and the result's lines (`calibration_result_lines`, moved from the menu into the calibration's module). The tables and the view's writer are in a source free of the chip and the RTOS, so the PC build takes them (below).
+
+*Who reads it, and what each asks of it:*
+- **The menu:** one screen function and one key function for every job with steps, in place of `screen_calibration` and `calibration_key`:
+  - the view drawn as its kind's screen;
+  - the knob moves between the keys (ask, wait), or goes to the job's turn (adjust), or scrolls the notes by the notes pages' own scroll (result);
+  - a click does the focused key;
+  - Back is the way out, or at a result the one discard dialog, in the job's words (D6).
+- **The API:**
+  - `GET /api/v1/calibration` keeps every field it has (api_v1.md) and adds `view`: the step as the screen shows it, in its words;
+  - an answer is checked against the step's own keys by one function for every job, in place of `calibration_answer`'s table;
+  - the paths stay (`answer`, `pour`, `save`, `stop`).
+- **The web:**
+  - one drawing of a step from `view`, in gate 1's shared job sheet (`showJobSheet`, `followJob`), in place of `jobCard`;
+  - the adjust's key by the step's kind: the fill's Hold to dispense today, the walk's slider in gate 5.
+- **The strip (D5):**
+  - the index lists the unit's jobs (`jobs`: each one's name, word and path, given at its registration, `jobs_register`): the charge, the purge, an update and the calibration;
+  - the strip draws from that list: a calibration started anywhere shows on every page, with Open (its sheet over the page) and Stop.
+- **The console:** `screen` reads the same model as today; `calibrate ...` is unchanged.
+
+*What stays as it is:*
+- **the charge's and the cleanup's screens:** each is one screen with controls of its own (the chart, the speed row), not a run of steps. They join the list of jobs only, for the strip;
+- **the calibration's method, its runs, its records and their saves** (`calibration.c`'s parts, `calibration_method.c`): only how its steps are said moves.
+
+*What a person sees change:*
+- **on the 12864:** nothing; proven picture for picture, below;
+- **on the web:** the calibration's sheet says what the screen says. Its lines are the screen's, the web's sentence under them where it has one, and the result is in the screen's lines (a powder's: "Fine tube", then Minimum, Was, A turn). This is the one visible change, and it is for the owner's word.
+
+*Flash:*
+- **the calibration moved costs about what it saves.** Out: its menu code, some 2.4 KB (`screen_calibration` 1,148 bytes, `calibration_key` 744, the keys' labels, the discard page), and the web's `jobCard`. In: one screen and key function, the tables, and the view's writer. Measured when built.
+- **the saving is the walk's and the check's:** their tables of steps and their words, with no screen, keys, answer check or web card of their own. Gate 1's stand-in walk alone is some 210 lines of `gate.js`, and its screens would have been a menu of their own.
+
+*How it is shown to work:*
+- **on the unit, at the bench:**
+  - before the change, each part run to its end with `screen` read and `snap` taken at every step; the same after. The two the same, word for word and key for key, each picture the same;
+  - `menu_tour --compare` and `reach` passing. The discard dialog's page takes a name of its own, not the calibration's (`calibration/discard` today): its picture is saved into both baselines under that name, the same picture;
+  - `api_check` passing, the calibration's reply with every field as before and `view` added;
+- **on the stand-in:** the calibration's sheet drawn from `view`, each step driven. Its mock (`tests/calibration_mock.py`) gives the view from the firmware's own tables through the PC build, as `tests/calibration_sim.py` takes its method, so the stand-in cannot say other words than the unit;
+- **on the PC build:** the tables checked: each step of each flow named, each answer on its step's key alone.
 
 **Gate 5: the walk built.** As gate 1 settles it, on the screen and on the web, from one table. The ends' position is the settings' conversion (a field's own, for every interface), the fields renamed, the web's restore converting an earlier copy, api_v1.md and the assistant's guide (`agent_guide.md`) following; the baselines' Servo gate page saved again on both boards. The gate gets a move of one shutter, in its own module, behind the gate's interface (`gate.h`). The move queue is fixed so that no write ends a mode's wait on a move it did not ask for.
 
