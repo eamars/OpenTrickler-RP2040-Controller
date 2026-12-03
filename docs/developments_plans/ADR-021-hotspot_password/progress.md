@@ -32,9 +32,19 @@ At the owner's word: "You have the access to this computers wifi, so I like you 
 - **Settings:** `settings --compare logs/adr021/before`: `VERDICT PASS`, every field as before.
 - **`api_check` and `pin_check`:** `VERDICT PASS` each, the local OTA server up with `--no-announce` and stopped after; the unit restarted once more, so the offer it had seen of the served v2.0.2-64 went (its poll then failed, as with the server stopped).
 
+## 2026-12-04: proven on the ESP32-S3-Pico
+
+At the owner's word: "Can you try on ESP32 as well? I don't need to run on my phone as the change is plain password." The ESP32-S3-Pico in the Pico 2 W's controller (the A&D on it), by its USB (`D0:CF:13:51:18:A4`), its web at 192.168.2.104. Logs in `logs/rc/` from 10:08 to 10:15.
+
+- **Before:** 2.0.1-24; its settings copied (`logs/adr021/before_esp32`).
+- **Flash:** the full install of `d842d414`, built clean: 2.0.1-38. `VERDICT PASS`.
+- **Menu tour** against the Pico 2 W's baseline: `setup` new; the Charge page and the powders' list differ by this controller's stored Load 1 (NewProfile7, 30.00, already so before the flash; AGENTS.md records it), nothing else. Its code read off the snap: `WIFI:T:WPA;S:opentrickler-894B;P:opentrickler;;`. Its picture saved into the Pico 2 W's baseline: the page is reported, not judged, so a unit's own name there does not matter, and the Pico 2 W's next tour finds the page.
+- **The hotspot**, as on the Pico W (`enable` stored off, the network and key kept): `opentrickler-894B`. The old key's form stayed "authenticating" for 20 s and never joined; `opentrickler` joined at once, the PC given 192.168.4.2. The set-up in the browser (loaded afresh: a hash change from the Pico W's page had kept its lists) ran whole: the networks, the hotspot kept, the A&D's make and weight, both drivers, Ready, the unit's own Charge page. Its Wi-Fi page: Password `opentrickler`. Then the PC's profile deleted, `enable` stored on, restarted: back on its network at its address.
+- **Settings:** `settings --compare`: `VERDICT PASS`.
+- **`api_check`:** the first run failed on one request, `POST wifi/scan`, whose connection timed out at the PC (5 s) just after the poll; the run again at once passed whole, the scan answered 202. Not from this change (the scan and the server are untouched); seen once in two runs, recorded here. The poll failed as it should: the served v2.0.2-64 has no ESP32 image.
+
 ## Left
 
-- **The owner's two checks by hand**, or their waiver: the display unplugged, the unit started and set up from a phone; the owner's phone joining by the screen's code (its content read above).
-- **The Pico 2 W's baseline** has no `setup` picture: its next tour fails on it as a new page until it is saved there, that picture alone (AGENTS.md says so).
+- **The owner's check with the display unplugged** (the unit starts, its green LED flashes slowly, the set-up runs from a phone), or its waiver. The phone joining by the code is waived (the owner, 2026-12-04: "I don't need to run on my phone as the change is plain password"); the code's content is read above on both chips.
 
 Then the ADR closes (README, this file, the index) on this branch, before its PR.
