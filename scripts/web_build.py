@@ -1,7 +1,9 @@
 """
 The web pages from their sources (ADR-008): each page's markup, its stylesheet and its script joined into one file,
 gzipped, as the unit would serve it, with each one's size printed. The styles are plain CSS of our own (ADR-008,
-gate 1: chosen by the owner over Tailwind with daisyUI, whose trimmed CSS was about nine times larger gzipped).
+gate 1: chosen by the owner over Tailwind with daisyUI, whose trimmed CSS was about nine times larger gzipped). The
+stylesheet and the script both lose their comments and indents (ADR-020, gate 2): the sources keep them for whoever
+reads them, the unit serves the page without them.
 
     venv\\Scripts\\python scripts\\web_build.py [--out build_web]
 
@@ -33,6 +35,151 @@ def minify_css(css):
     css = re.sub(r"\s+", " ", css)
     css = re.sub(r"\s*([{};:,>])\s*", r"\1", css)
     return css.replace(";}", "}").strip()
+
+
+# A "/" after one of these, or at the start, begins a regular expression; after anything else it divides
+REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^")
+REGEX_AFTER_WORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw",
+                     "instanceof", "yield", "await"}
+
+
+class _Script:
+    """The script read once, its comments and the space that only indents left out (minify_js)."""
+
+    def __init__(self, text):
+        self.text = text
+        self.at = 0
+        self.out = []
+
+    def emit(self, part):
+        self.out.append(part)
+
+    def last_code(self):
+        """The last character written that is not white space, and the word it ends, if any."""
+        written = "".join(self.out[-40:]).rstrip()
+        if not written:
+            return "", ""
+        word = re.search(r"[A-Za-z_$][\w$]*$", written)
+        return written[-1], word.group(0) if word else ""
+
+    def newline(self):
+        """A line's end in code: its trailing space out, and never two in a row (an empty line is gone)."""
+        while self.out and self.out[-1] in (" ", "\t"):
+            self.out.pop()
+        if self.out and self.out[-1] != "\n":
+            self.emit("\n")
+        self.at += 1
+        while self.at < len(self.text) and self.text[self.at] in " \t":
+            self.at += 1                # the next line's indent
+
+    def quoted(self, quote):
+        """A string, copied as it is."""
+        start = self.at
+        self.at += 1
+        while self.text[self.at] != quote:
+            if self.text[self.at] == "\n":
+                raise ValueError(f"a string not closed on its line, at {start}")
+            self.at += 2 if self.text[self.at] == "\\" else 1
+        self.at += 1
+        self.emit(self.text[start:self.at])
+
+    def regex(self):
+        """A regular expression, copied as it is: its classes may hold a "/"."""
+        start = self.at
+        self.at += 1
+        in_class = False
+        while in_class or self.text[self.at] != "/":
+            char = self.text[self.at]
+            if char == "\n":
+                raise ValueError(f"a regular expression not closed on its line, at {start}")
+            if char == "\\":
+                self.at += 1
+            elif char == "[":
+                in_class = True
+            elif char == "]":
+                in_class = False
+            self.at += 1
+        self.at += 1
+        while self.at < len(self.text) and self.text[self.at].isalpha():
+            self.at += 1                # its flags
+        self.emit(self.text[start:self.at])
+
+    def template(self):
+        """A template literal, its text copied as it is, its ${...} read as code."""
+        self.emit("`")
+        self.at += 1
+        while self.text[self.at] != "`":
+            if self.text.startswith("${", self.at):
+                self.emit("${")
+                self.at += 2
+                self.code(stop_at_brace=True)
+                self.emit("}")
+                self.at += 1
+            else:
+                step = 2 if self.text[self.at] == "\\" else 1
+                self.emit(self.text[self.at:self.at + step])
+                self.at += step
+        self.emit("`")
+        self.at += 1
+
+    def code(self, stop_at_brace=False):
+        """Code, up to its end or, in a template's ${...}, to the brace that closes it."""
+        depth = 0
+        text = self.text
+        while self.at < len(text):
+            char = text[self.at]
+            if text.startswith("//", self.at):
+                end = text.find("\n", self.at)
+                self.at = len(text) if end < 0 else end
+            elif text.startswith("/*", self.at):
+                end = text.index("*/", self.at) + 2
+                spans = "\n" in text[self.at:end]
+                self.at = end
+                if spans:
+                    self.at -= 1        # read as a line's end, so what the comment parted stays parted
+                    self.newline()
+                elif self.out and self.out[-1] not in (" ", "\n"):
+                    self.emit(" ")
+            elif char == "\n":
+                self.newline()
+            elif char in "'\"":
+                self.quoted(char)
+            elif char == "`":
+                self.template()
+            elif char == "/":
+                last, word = self.last_code()
+                if last == "" or last in REGEX_AFTER or word in REGEX_AFTER_WORDS:
+                    self.regex()
+                else:
+                    self.emit(char)
+                    self.at += 1
+            else:
+                if stop_at_brace:
+                    if char == "{":
+                        depth += 1
+                    elif char == "}":
+                        if depth == 0:
+                            return
+                        depth -= 1
+                self.emit(char)
+                self.at += 1
+
+
+def minify_js(script):
+    """
+    The script made smaller, its meaning unchanged: comments, indents, trailing space and empty lines out. Every
+    string, template literal and regular expression is copied as it is, and every line's end in code is kept, so no
+    statement's end the language finds by a line changes.
+
+    Args:
+        script: the script's text.
+
+    Returns:
+        The text, smaller.
+    """
+    reader = _Script(script)
+    reader.code()
+    return "".join(reader.out).strip() + "\n"
 
 
 def join(css, script):
@@ -96,7 +243,7 @@ def main():
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    script = "\n".join((SOURCES / name).read_text(encoding="utf-8") for name in SCRIPTS)
+    script = minify_js("\n".join((SOURCES / name).read_text(encoding="utf-8") for name in SCRIPTS))
     plain = minify_css((SOURCES / "plain.css").read_text(encoding="utf-8"))
     print(f"{'the script':<22} {len(script.encode()):>8,} bytes  {len(gzip.compress(script.encode(), 9)):>7,} gzipped")
     print(f"{'plain CSS':<22} {len(plain.encode()):>8,} bytes  {len(gzip.compress(plain.encode(), 9)):>7,} gzipped")
