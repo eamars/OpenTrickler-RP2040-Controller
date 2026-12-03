@@ -1729,6 +1729,16 @@ class Session:
             wanted.add("right")
         return wanted
 
+    def wake(self):
+        """
+        The unit lit before a run's presses: an idle unit takes its first press only to light it (ADR-019, gate 2),
+        so one press is sent to wake it, which does nothing else.
+        """
+        state = self.state()
+        if state and state.get("unit") == "idle":
+            self.log.write("rc", "the unit is idle: one press to wake it, which does nothing else")
+            self.send("press rst 1")
+
     def press_and_read(self, key, times=1):
         self.send(f"press {key} {times}")
         time.sleep(0.25)
@@ -1770,6 +1780,7 @@ class Session:
         by sweep(). Nothing is chosen, set or started but those two jobs, which are stopped. Not covered: a job in
         fault, the update's screen, a message.
         """
+        self.wake()
         reply = self.send("screen list")
         if reply is None or not reply.startswith("@ok screen"):
             self.fail(f"the menu gives no pages: {reply}")
@@ -2841,6 +2852,7 @@ class Session:
             if "Web PIN" not in rows:
                 self.fail(f"pin_check: Wi-Fi options has no Web PIN: {rows}")
                 return
+            self.wake()
             self.send("press ccw 5")
             self.send(f"press cw {rows.index('Web PIN') + 1}")
             self.send("press enc 1")

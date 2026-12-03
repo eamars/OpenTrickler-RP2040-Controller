@@ -27,6 +27,7 @@
 #include "motors.h"
 #include "settings.h"
 #include "activity.h"
+#include "neopixel_led.h"
 #include "update.h"
 #include "calibration.h"
 #include "wireless.h"
@@ -263,6 +264,30 @@ static bool remote_control_scale(const char *args, char *reply, size_t reply_siz
 
     snprintf(reply, reply_size, "@ok scale tap=%d ask=%d asks=%d scale=\"%s\"", scale_tap_is_on() ? 1 : 0,
              scale_is_asking() ? 1 : 0, scale_asks_now() ? 1 : 0, get_scale_driver_string());
+    return true;
+}
+
+
+// `leds dim|lit|auto`: the lights held dimmed or lit, faded as at idle, or following the unit's state again (ADR-019,
+// gate 2); never stored
+static bool remote_control_leds(const char *args, char *reply, size_t reply_size, remote_control_write_fn write,
+                                void *write_ctx) {
+    (void) write;
+    (void) write_ctx;
+    if (strcmp(args, "dim") == 0) {
+        neopixel_led_hold(NEOPIXEL_LED_DIMMED);
+    }
+    else if (strcmp(args, "lit") == 0) {
+        neopixel_led_hold(NEOPIXEL_LED_LIT);
+    }
+    else if (strcmp(args, "auto") == 0) {
+        neopixel_led_hold(NEOPIXEL_LED_FOLLOW);
+    }
+    else {
+        snprintf(reply, reply_size, "@err usage: leds dim|lit|auto");
+        return false;
+    }
+    snprintf(reply, reply_size, "@ok leds %s", args);
     return true;
 }
 
@@ -560,6 +585,7 @@ static const remote_control_command_t remote_control_commands[] = {
     {"reboot", remote_control_reboot},
     {"sim", remote_control_sim},
     {"scale", remote_control_scale},
+    {"leds", remote_control_leds},
     {"motor", remote_control_motor},
     {"tmc", remote_control_tmc},
     {"charge", remote_control_charge},

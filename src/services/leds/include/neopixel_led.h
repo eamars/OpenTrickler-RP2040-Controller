@@ -71,6 +71,11 @@ typedef struct {
 #if RC_TEST_LAYOUT_CHANGE
     uint32_t rc_test_layout_change;     // a test build's: the stored layout another size (ADR-008, gate 2)
 #endif
+    // Minutes with no one at the unit before its lights fade out, 0 never (ADR-019, gate 2): the unit's attended time.
+    // Appended at the end, past the struct's old tail padding (three bytes): a record stored before it is 20 bytes,
+    // found at that size, and this field takes its default. After a test build's field, whose
+    // build is never a user's
+    uint8_t dim_after_minutes __attribute__((aligned(4)));
 } eeprom_neopixel_led_metadata_t;
 
 
@@ -95,6 +100,14 @@ bool neopixel_led_config_save();
 // The stored colours the LEDs show when nothing else is said, to read
 const neopixel_led_colours_t *neopixel_led_default_colours(void);
 void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t led1_colour, rgbw_u32_t led2_colour, bool block_wait);
+
+// The lights held dimmed or lit by the console, to watch the fade (ADR-019, gate 2), or following the unit's state
+typedef enum {
+    NEOPIXEL_LED_FOLLOW = 0,
+    NEOPIXEL_LED_DIMMED,
+    NEOPIXEL_LED_LIT,
+} neopixel_led_hold_t;
+void neopixel_led_hold(neopixel_led_hold_t hold);
 
 
 // Low level function to bypass RTOS to configure colour directly

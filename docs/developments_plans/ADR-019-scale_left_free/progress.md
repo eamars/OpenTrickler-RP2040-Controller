@@ -47,3 +47,40 @@ On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
 - **The owner's real throw on the G&G: opted out** (the owner, 2026-12-03: "I'd like to opt out the powder throw for this change, if you can prove the throw part is unchanged"). Shown from the diff against v2.0.1: the charge is busy from `activity_job_begin` before its first use of the scale to `activity_job_end` after its last, so the weight is wanted and the reader asks throughout and the quiet's stop never runs within it; the asks, the frame's path to a reading and the pour's reads are v2.0.1's code, the waits given only a count and a tick that change nothing they return; the rhythm is v2.0.1's (above). What differs is a charge's start in the quiet, shown above.
 - **The scale's zero, the bench's JJ223BF:** at 22:17 to 22:18 it took no zero, the unit's or with its asks kept on, its frames all `-50.001 g`; the owner set it right at its own tare key (22:19). The scale's, not the quiet's: the zero is written at once whether the scale is asked or not (`scale_ask_zero`).
 - The JJ223BF calibrated itself a third time, again in a quiet, and stayed at `C----.-H` with the owner's 50 g on the pan until the owner set it right; nothing is designed for it (the owner).
+
+## Gate 2: the LEDs dimmed when idle
+
+**Gate 2 closed 2026-12-04**, built on `adr019_gate2` (`58d3d63f` to `467a4c83`). The default time is 5 minutes (the owner, 2026-12-03, choosing it over 15 minutes and never).
+
+**What was built:**
+- **The attended time is the person's setting:** `dim_after_minutes` in the LEDs' record (`settings/leds`), from 0 (never idle) to 240. The LEDs hand it to the unit's state at their start and at each write (`activity_set_attended_ms`). The record grows from 20 to 24 bytes: the field is appended past the old tail padding (`aligned(4)`) and after the test build's field, so `tests/release_records.py` finds every floor's fields where they lay. On the screen it is Settings › Display › Dim when idle: Never, or 1, 2, 5, 10, 15, 30 or 60 min; another value written over the web is shown as it is.
+- **A brightness over the colours, never colours sent to dim them.** The LEDs keep the colours last asked for and paint them at a brightness from 0 to 255, applied squared so the fade looks even. A timer looks every 20 ms. Idle fades out over 3 s; anything else fades in over 0.5 s, the owner's word ("Can you make the light smooth transition as well?"). A look that finds the LEDs' lock held waits for no one: the next look tries again. A mode's colours are painted at the brightness of the moment; a job is busy, so it is lit.
+- **The first touch only wakes:** a turn or a press of an idle unit marks it attended and does nothing else (`menu.c`).
+- **The console's `leds dim|lit|auto`** holds the lights dimmed or lit, or lets them follow the state, to watch the fade. Nothing is stored. `rc_run.py` wakes the unit first (a press of Back) where a tool's first press must count: in `reach` and in `pin_check`.
+
+**On the Pico W** (the bench's controller with the G&G; 2.0.1-20, `da104f5e`, flashed by the probe, 22:42 to 22:51 on 2026-12-03):
+- **Settings:** the copy before and after the flash differs only by the new field, `dim_after_minutes` read as 5: the 20-byte record found and the field defaulted.
+- **Tour:** `menu_tour --compare` differs on three pages. The Display page has its new row. The Charge page and Calibration › Powder are, byte for byte, the v2.0.1 tour's (the load the unit chose). The Display page was saved into the baseline.
+- **Tools:** `reach` and `charge_cycle` pass.
+- **The first touch:** at 1 minute the unit was idle after 65 s. One turn left the focus where it was and the unit attended.
+- **A restart:** the setting stored at 2 was read back as 2 after it, then put back to 5.
+- **The fade in** (`db035138`) and `leds` (2.0.1-21-dirty, the same code as `467a4c83`) flashed at 23:36. The demo dimmed and lit the lights every 10 s; the owner: "Looks smooth and very good".
+
+**On the ESP32-S3-Pico** in the Pico 2 W's controller with the A&D (2.0.1-22, `467a4c83`, flashed through its USB, 23:41 to 23:58). The owner: "I want you to verify on ESP32 as well, and skip Pico 2W."
+- **Settings:** the copy differs only by the new field, read as 5.
+- **Tour:** `menu_tour --compare` against the Pico 2 W's baseline differs on the same three pages as the Pico W's. The Display page was saved into the Pico 2 W's baseline from it, since the ESP32 draws every page as the Pico 2 W.
+- **Tools:** `reach` passes once the load points at a calibrated powder (AGENTS.md, the ESP32's controller), and `charge_cycle` passes.
+- **The first touch:** idle after 65 s at 1 minute. One turn only woke it.
+- **The fade:** the same demo, six times; the owner: "Looks good".
+
+**The setting takes effect at once** (2026-12-04, 01:05 to 01:09, the ESP32; the owner asked whether the 12864's setting updates immediately):
+- **At the knob, Never:** 1 min stored and Never chosen; still attended 70 s later.
+- **At the knob, back to 1 min:** still attended 50 s later, idle at 65 s. The time runs from the press that chose it.
+- **Over the web:** with the Display page open, a PATCH of 2 minutes, not saved, showed "2 min" on the row 2 s later, with no press. The web's revert put "1 min" back.
+- **Not changed:** a write from the console's `setting` marks no one at the unit. Lengthening the time there while the unit is idle leaves it idle until the next press or write over the network. That way is a test tool's alone.
+
+**On the PC:** `tests/host_test.py`, `tools/module_graph.py` and `tests/release_records.py --elf` (both Pico images) end `VERDICT PASS`. The Pico 2 W's and the ESP32's images build.
+
+**Not run:**
+- The Pico 2 W itself, by the owner's word; its baseline's Display page comes from the ESP32.
+- A charge's colours seen at the unit: a job is busy, so the lights are lit, by the code.
