@@ -25,3 +25,15 @@ What the reproduction needs, built first: the console's `scale ask off|on` (the 
 - **The unit's zero (`!t`) while the reader asks: taken, twice of twice:** 771.56 to 0.00 in 0.22 s; -771.58 to 0.00 in 5.1 s.
 
 So on this scale the asks block the scale's keys, the tare among them, and not the zero the unit sends. Two serial zeros are few; none was lost.
+
+## Gate 1 built (re-gated): the unit's state, and the G&G asked only while its weight is wanted
+
+Built 2026-12-03 on `adr019_gate1` (`f274915b`, then `ac63ac23` for `rc_run.py scale_zeros`), flashed by the probe onto the Pico W (2.0.1-10-dirty). `tools/module_graph.py` and `tests/host_test.py` end `VERDICT PASS`.
+
+On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
+- **The quiet:** asked for the first 5 s after the start, then `asks=0` and no frame on the line. An explicit read (`state`) began the asks again and had a reading asked since in 0.22 s; the asks stopped 6 s after the last read.
+- **What does not hold it:** the event stream followed for 14 s and three GETs (`system`, `charge`, `network`): the asks stayed stopped, the stream's weight `null`.
+- **The state:** `idle` after 5 minutes with no person's cause (the console's reads are none); `attended` after a write (an agent's hello); `busy` through a charge on the real G&G (`asks=1` throughout), `attended` after its stop. The load's target put back after (`saved=true`).
+- `charge_cycle` passed (30.000 of 30.000); `menu_tour` differs only on the Charge page and Calibration › Powder, each byte for byte the v2.0.1 tour's (the load the unit chose).
+- **The scale's keys at an idle unit with the web's Trickler page open: they respond** (the owner, 21:53: "Keys respond").
+- The JJ223BF calibrated itself a third time, again in a quiet, and stayed at `C----.-H` with the owner's 50 g on the pan until the owner set it right; nothing is designed for it (the owner).
