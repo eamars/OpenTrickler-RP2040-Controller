@@ -18,7 +18,7 @@ Issue #45, "Feature Request: Adjustable Pre-Charge Delay": sometimes the prechar
 
 ## Why here
 
-A small change to the charge, asked by a user after the v2.0 beta. It touches the charge's record, its settings' table and the precharge's few lines, nothing ADR-020 (the gate's ends) or ADR-021 (the hotspot's password) touch. Proposed after them, at the owner's word: its real proof needs a gate fitted and set up, which ADR-020 gives the bench's only gate.
+A small change to the charge, asked by a user after the v2.0 beta. It touches the charge's record, its settings' table and the precharge's few lines, nothing ADR-020 (the gate's ends) or ADR-021 (the hotspot's password) touch. After them (the owner, 2026-12-04: "Keep it after"): its real proof needs a gate fitted and set up, which ADR-020 gives the bench's only gate.
 
 ## What we know
 
