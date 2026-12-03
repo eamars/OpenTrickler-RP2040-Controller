@@ -10,6 +10,7 @@ Status: **Draft**, for the owner's approval. Written 2026-12-04 at the owner's a
 ## Owner's direction
 
 - 2026-12-04: "draft another ADR to revert the random password in the AP mode. The original intention was to allow people to commission even without the mini 12864 display, as the display is not mandatory. I want you to search the doc and code base to make sure my assumption is correct."
+- 2026-12-04, on the draft: "I want to keep it simple, and no extra safe guard in AP mode." So the password is `opentrickler`, and the hotspot stays as ADR-016 left it: the PIN does not ask a client on it.
 - 2026-11-16 (ADR-004, and ADR-008 after it): "No authentication for now: the unit has no password, and a PIN would make the screen mandatory, which some users may not want."
 - ADR-016: the web's PIN is a switch, off by default, turned on only at the unit.
 
@@ -42,23 +43,22 @@ A change to what a person needs to set a unit up, found after the v2.0 beta. It 
 - **The manual** (`connect_to_wireless.md`) gives the password, and a set-up without a screen: the green LED, the hotspot's name `opentrickler-XXXX` in the phone's list, the password, then the page.
 - **The release notes** (`docs/releases/next.md`): the hotspot's password is `opentrickler` again, and why.
 - **The tools:** the set-up's code page is no longer kept out of the baselines; the mock draws the shared password; the ESP32's comment on the id is brought up to date.
-- **The PIN on the hotspot** (to settle, below).
+- **No new guard on the hotspot** (the owner): the PIN still does not ask a client on it. A unit kept on its own hotspot is open to anyone in range who knows the password, as v1.21's was.
 
 ## How the unit shows it works
 
 - On the Pico W with its display unplugged, the owner's hand: the unit starts and its green LED flashes slowly.
 - On the Pico W: a factory reset, then a computer joins the hotspot with `opentrickler` and finishes the set-up from its browser, the screen not looked at. The old per-unit password does not join.
 - The screen's Wi-Fi page and code show `opentrickler`; the owner's phone joins by the code.
-- `menu_tour --compare` with the set-up's code page saved into the baselines; `api_check` passing; `pin_check` as the PIN's answer below asks.
+- `menu_tour --compare` with the set-up's code page saved into the baselines; `api_check` and `pin_check` passing.
 - One unit is enough (application layer): the password is handed to `chip_net_hotspot_start` as before, on both chips.
 
-## To settle with the owner
+## Settled with the owner
 
-1. **The password:** `opentrickler`, as v1.21's (proposed: it is v1.21's manual's, and a person needs nothing but the manual), or another word everyone can know.
-2. **The PIN on the hotspot.** With a known password, a unit kept on its own hotspot is open to anyone in range. Proposed: when the PIN's switch is on, it guards writes on the hotspot too. The switch is off by default and turned on only at the unit, so a unit with no screen is unchanged. The exception would stay only while the unit is not yet set up, since the phone's captive-portal sheet keeps no cookie. The alternative is to leave the hotspot unguarded, as v1.21's was.
+- **The password:** `opentrickler`, as v1.21's, and **no extra guard on the hotspot** (2026-12-04: "I want to keep it simple, and no extra safe guard in AP mode.").
 
 ## Not in this ADR
 
-- The web's PIN itself (ADR-016), beyond the hotspot's question above.
+- The web's PIN (ADR-016): unchanged, the hotspot's client still not asked.
 - A password a person chooses for the hotspot.
 - The unit's name.
