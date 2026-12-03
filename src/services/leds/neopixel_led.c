@@ -40,11 +40,14 @@
 #define NEOPIXEL_STRIP_12864 0
 #define NEOPIXEL_STRIP_PWM3 1
 
-// The lights dimmed at idle (ADR-019, gate 2): looked at this often, faded out over this long, lit again at once
-#define NEOPIXEL_DIM_LOOK_MS 50u
-#define NEOPIXEL_DIM_FADE_MS 3000u
+// The lights dimmed at idle (ADR-019, gate 2): looked at this often, faded out over this long, and in again over this
+// long (the owner, 2026-12-03: "make the light smooth transition as well"). The brightness is a level as the eye sees
+// it; the LEDs are given its square, so the fade looks even rather than holding bright and dropping at its end
+#define NEOPIXEL_DIM_LOOK_MS 20u
+#define NEOPIXEL_DIM_FADE_OUT_MS 3000u
+#define NEOPIXEL_DIM_FADE_IN_MS 500u
 #define NEOPIXEL_FULL 255u
-#define NEOPIXEL_DIM_STEP ((NEOPIXEL_FULL * NEOPIXEL_DIM_LOOK_MS + NEOPIXEL_DIM_FADE_MS - 1u) / NEOPIXEL_DIM_FADE_MS)
+#define NEOPIXEL_DIM_STEP(fade_ms) ((NEOPIXEL_FULL * NEOPIXEL_DIM_LOOK_MS + (fade_ms) - 1u) / (fade_ms))
 #define NEOPIXEL_DIM_DEFAULT_MINUTES 5u     // the owner, 2026-12-03
 
 
@@ -109,11 +112,13 @@ void _neopixel_pwm_out_set_colour(uint32_t new_colour) {
 
 
 static rgbw_u32_t neopixel_dimmed(rgbw_u32_t colour) {
+    uint32_t scale = neopixel_brightness * neopixel_brightness;    // of NEOPIXEL_FULL squared
+    uint32_t full = NEOPIXEL_FULL * NEOPIXEL_FULL;
     rgbw_u32_t out;
-    out.r = (uint8_t) (colour.r * neopixel_brightness / NEOPIXEL_FULL);
-    out.g = (uint8_t) (colour.g * neopixel_brightness / NEOPIXEL_FULL);
-    out.b = (uint8_t) (colour.b * neopixel_brightness / NEOPIXEL_FULL);
-    out.w = (uint8_t) (colour.w * neopixel_brightness / NEOPIXEL_FULL);
+    out.r = (uint8_t) (colour.r * scale / full);
+    out.g = (uint8_t) (colour.g * scale / full);
+    out.b = (uint8_t) (colour.b * scale / full);
+    out.w = (uint8_t) (colour.w * scale / full);
     return out;
 }
 
@@ -165,8 +170,8 @@ void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t l
 
 
 /*
-    The lights at idle (ADR-019, gate 2), from the timer's task: faded out a step at a time while the unit is idle, lit
-    at once when it is not. A mutex held elsewhere is waited for by no one: the next look tries again
+    The lights at idle (ADR-019, gate 2), from the timer's task: faded out a step at a time while the unit is idle, in
+    again faster when it is not. A mutex held elsewhere is waited for by no one: the next look tries again
 */
 static void neopixel_dim_look(TimerHandle_t timer) {
     (void) timer;
@@ -178,10 +183,12 @@ static void neopixel_dim_look(TimerHandle_t timer) {
         return;
     }
     if (want > neopixel_brightness) {
-        neopixel_brightness = want;
+        uint32_t step = NEOPIXEL_DIM_STEP(NEOPIXEL_DIM_FADE_IN_MS);
+        neopixel_brightness = want - neopixel_brightness > step ? neopixel_brightness + step : want;
     }
     else {
-        neopixel_brightness = neopixel_brightness > NEOPIXEL_DIM_STEP ? neopixel_brightness - NEOPIXEL_DIM_STEP : 0u;
+        uint32_t step = NEOPIXEL_DIM_STEP(NEOPIXEL_DIM_FADE_OUT_MS);
+        neopixel_brightness = neopixel_brightness > step ? neopixel_brightness - step : 0u;
     }
     neopixel_paint();
     xSemaphoreGive(neopixel_led_config.mutex);
