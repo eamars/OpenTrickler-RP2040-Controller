@@ -225,6 +225,13 @@ SCALE_FRAMES_TEXTS = 5     # the most frequent texts shown per phase, of the fra
 SCALE_COMMANDS_SETTLE_S = 1.0     # scale_commands (ADR-019): the time after a command for its frames to show it
 SCALE_COMMANDS_QUIET_S = 0.6      # and the quiet before and after a command sent with no asks
 SCALE_COMMANDS_UNITS_MOST = 12    # the most commands sent to put the scale's unit back
+SCALE_ZEROS_READ_S = 0.3          # scale_zeros (ADR-019): `state` read this often, the scale asked throughout
+SCALE_ZEROS_STEADY_N = 8          # readings in a row within SCALE_ZEROS_SPREAD: the weight settled
+SCALE_ZEROS_SPREAD = 0.1          # in the scale's unit
+SCALE_ZEROS_AWAY = 1.0            # a weight this far from zero, at least: the person's weight on or off
+SCALE_ZEROS_ZERO = 0.1            # a reading this near zero (or 2% of the weight): the zero taken
+SCALE_ZEROS_WATCH_S = 12.0        # the zero watched this long: the bench's G&G took 5.1 s once
+SCALE_ZEROS_HAND_WAIT_S = 180.0   # the person's weight waited for this long
 
 # charge_fault (ADR-013)
 CHARGE_FAULT_POLL_S = 0.05     # how often state is read around the fault
@@ -4025,6 +4032,72 @@ class Session:
         if unit != found_unit:
             self.fail(f"scale_commands: the scale's unit left at {unit!r}, found at {found_unit!r}")
 
+    def scale_zeros(self, host, count):
+        """
+        Whether the unit's zero is taken while the scale is asked (ADR-019, gate 1), with a person at the pan: each time
+        the scale reads zero, they put a weight on or take it off; the unit, once the reading is steady away from zero,
+        sends the API's zero and watches the reading go to zero, or not. The console's `state` is read the whole time,
+        so an asked scale (the G&G) is asked throughout, as during a charge. A zero not taken is counted, and sent again
+        with no hand needed. A measurement: it fails only when no weight is put on within the wait, or a zero is
+        refused.
+
+        Args:
+            host: the unit's address, for the API's zero.
+            count: zeros to count.
+        """
+        unit = unit_api.Unit(host)
+        readings = collections.deque(maxlen=SCALE_ZEROS_STEADY_N)
+
+        def read():
+            state = self.state()
+            try:
+                value = float(state["weight"]) if state else math.nan
+            except ValueError:
+                value = math.nan
+            if not math.isfinite(value):
+                readings.clear()        # the scale's own calibration, or no reading: nothing steady
+            else:
+                readings.append(value)
+            time.sleep(SCALE_ZEROS_READ_S)
+            return value
+
+        def steady_away():
+            if len(readings) < SCALE_ZEROS_STEADY_N:
+                return None
+            settled = max(readings) - min(readings) <= SCALE_ZEROS_SPREAD
+            return readings[-1] if settled and abs(readings[-1]) >= SCALE_ZEROS_AWAY else None
+
+        taken = dropped = 0
+        self.log.write("rc", f"scale_zeros: each time the scale reads 0, put the weight on or take it off; {count} zeros")
+        while taken + dropped < count:
+            deadline = time.monotonic() + SCALE_ZEROS_HAND_WAIT_S
+            before = None
+            while before is None and time.monotonic() < deadline:
+                read()
+                before = steady_away()
+            if before is None:
+                self.fail(f"scale_zeros: no steady weight away from zero within {SCALE_ZEROS_HAND_WAIT_S:.0f} s")
+                break
+            status, reply = unit.request("POST", "scale/zero", {})
+            if status != 200:
+                self.fail(f"scale_zeros: the zero answered {status}: {reply}")
+                break
+            sent = time.monotonic()
+            landed = None
+            while time.monotonic() - sent < SCALE_ZEROS_WATCH_S:
+                value = read()
+                if math.isfinite(value) and abs(value) <= max(SCALE_ZEROS_ZERO, 0.02 * abs(before)):
+                    landed = time.monotonic() - sent
+                    break
+            if landed is None:
+                dropped += 1
+                self.log.write("rc", f"scale_zeros: {before:.3f}: not taken within {SCALE_ZEROS_WATCH_S:.0f} s")
+            else:
+                taken += 1
+                self.log.write("rc", f"scale_zeros: {before:.3f} to zero in {landed:.1f} s")
+            readings.clear()
+        self.log.write("rc", f"scale_zeros: {taken} taken, {dropped} not, of {taken + dropped}")
+
     def pulses(self, assert_elf, hardfault_elf):
         """
         Do the step pulses stop? With the coarse trickler commanded to 1 rev/s: (a) a reset through the probe,
@@ -5021,6 +5094,10 @@ def main():
                                      help="whether an asked scale takes a command, asked and in a quiet (ADR-019)")
     commands_parser.add_argument("--count", type=int, default=50, help="commands sent each way")
     commands_parser.add_argument("--scale-command", default="!s", help="the command, as `scale send` takes it")
+    zeros_parser = sub.add_parser("scale_zeros",
+                                  help="whether the unit's zero is taken while the scale is asked, a hand at the pan")
+    zeros_parser.add_argument("--host", required=True, help="the unit's address, for the API's zero")
+    zeros_parser.add_argument("--count", type=int, default=10, help="zeros to count")
     fault_parser = sub.add_parser("charge_fault", help="a simulated charge with one fault put in partway")
     fault_parser.add_argument("fault", choices=["bad", "quiet", "purge", "none"])
     fault_parser.add_argument("--host", required=True, help="the unit's address")
@@ -5232,6 +5309,8 @@ def run_command(session, args):
         session.scale_frames(args.idle, args.handovers, args.reboots, args.motors)
     elif args.command == "scale_commands":
         session.scale_commands(args.count, args.scale_command)
+    elif args.command == "scale_zeros":
+        session.scale_zeros(args.host, args.count)
     elif args.command == "charge_fault":
         at = args.at if args.at is not None else args.target - 1.0
         session.charge_fault(args.fault, args.host, args.target, at, args.quiet_ms, args.rate, args.purge_speed,
