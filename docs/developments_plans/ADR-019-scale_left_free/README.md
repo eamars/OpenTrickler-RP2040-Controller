@@ -87,7 +87,7 @@ Wi-Fi, the web and the console stay up in every state. A scale that streams is n
 
 - A brightness the LEDs' code applies over whatever colours are current, never colours sent to dim them: waking puts back what the colours are now, by construction (ADR-007 met a network LED left dark by a dropped command). Dimmed over a few seconds, not cut; back at once on waking.
 - **The first touch only wakes:** a turn or a press on a unit whose LEDs are dimmed lights it and does nothing else, as a press ends an agent's hello today. The reset button still stops a job (none runs while idle).
-- **A setting:** "Dim when idle: after N minutes, or never", the attended time, in the display's or the LEDs' record: a field appended, the EEPROM's rules (AGENTS.md). Its default is the owner's word.
+- **A setting:** "Dim when idle: after N minutes, or never", the attended time, in the display's or the LEDs' record: a field appended, the EEPROM's rules (AGENTS.md). Its default: 5 minutes (the owner, 2026-12-03, choosing it over 15 minutes and never), gate 1's attended time.
 
 ### Gate 3: the web's Zero while a throw waits for zero
 
