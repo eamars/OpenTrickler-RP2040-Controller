@@ -14,6 +14,7 @@ Status: **Draft**, for the owner's approval. Written 2026-12-03 from [issue #153
 - 2026-12-01, on the issue: "That's a good idea. I will pick this one and take a look today. This change will only be charged into v2.x branch."
 - ADR-010: the scale's calibration from the unit was removed: "The calibration should be removed as no scale supports that".
 - ADR-002: auto tare (PR #46, issue #45) was dropped.
+- 2026-12-03, the bench's scale: "I'm using G&G JJ223BF, for which isn't idential to the JJ100B the most people uses. so any measurement from my units are for reference only. If possible I don't want to hard code measurement from my unit in the production code. Some margin should always be expected."
 - AGENTS.md, "No unit": a weight is a number alone.
 
 ## Why here
@@ -32,7 +33,7 @@ After ADR-018, which is open: one ADR at a time. This ADR touches the scale's re
   - the screen offers Zero there (`menu_nav.c`, `JOB_ACTION_ZERO`);
   - the API takes `POST /api/v1/scale/zero` there to put right a drift, within 5 times `zero_mean_margin` of zero, and refuses beyond that with `409 weight_off_zero` and the weight (api_v1.md, "A zero over the API"; review S3);
   - the web page disables its Zero whenever a charge runs (`trickler.js`: `$("zero").disabled = running`). Its comment says "the charge zeroes the pan itself", but the charge sends no zero: it waits for the scale to read zero, steady.
-- **The bench:** the Pico W's controller has a G&G JJ223BF on its port, but it was not read at ADR-007's close: "its jumper in doubt" (HANDOVER). The JJ223BF and the issue's JJ100B are both of the JJB series, with one protocol (`manuals/configure_g&g_scales.md`).
+- **The bench:** the Pico W's controller has a G&G JJ223BF on its port, but it was not read at ADR-007's close: "its jumper in doubt" (HANDOVER). The JJ223BF and the issue's JJ100B are both of the JJB series, with one protocol (`manuals/configure_g&g_scales.md`), but they are not the same scale, and most users have the JJ100B. What the JJ223BF shows is a reference, not the figure the firmware is built to (the owner).
 
 ## What we do
 
@@ -46,11 +47,11 @@ If the second loses none and the first does, the owner's account holds, and the 
 - leaves a quiet gap, then sends `!t`;
 - holds the poll while the scale tares, then asks again.
 
-The gap and the hold are measured on the JJ223BF, not guessed. The zero is still counted at the ask, so a charge's pour is held off from that moment as today. The reply in flight when the zero was asked is dropped, so a charge takes no reading from before the tare lands. A make that streams sends its zero at once, as today. If zeros are still lost with the gap, no retry is added on top: the account is looked at again first.
+**No figure of the bench's scale is built in** (the owner). Each wait follows what the scale shows on the line where it can: the last reply is waited for by its frame's end, not by a time. Where only a time will do (the quiet gap, the hold while the scale tares), it is set from what the scale's own rhythm says or with a wide margin over what the JJ223BF needs, and the code says which. The JJ223BF's figures go into the progress as a reference. The zero is still counted at the ask, so a charge's pour is held off from that moment as today. The reply in flight when the zero was asked is dropped, so a charge takes no reading from before the tare lands. A make that streams sends its zero at once, as today. If zeros are still lost with the gap, no retry is added on top: the account is looked at again first.
 
 **Gate 2: the web's Zero while a throw waits for zero.** The page's Zero is enabled in `zeroing`, as on the screen. It is disabled while a throw pours and while the unit waits for the cup, where a zero would start a throw on a bare pan. The API's rule and its refusal stay as they are, and the page shows the refusal's words (a creep past the band: "zero at the unit"). The web only. Nothing in the firmware's C changes. After gate 1, because on a G&G it is one more zero to lose until then.
 
-**Gate 3: the scale asked only while a weight is wanted.** First measured on the bench's G&G: which of its keys answer at today's 250 ms, and which with no asks at all; and how long its first reading takes after a quiet. Then, by one of these ways (the owner's word):
+**Gate 3: the scale asked only while a weight is wanted.** First looked at on the bench's G&G, as a reference: which of its keys answer at today's 250 ms, and which with no asks at all; and how long its first reading takes after a quiet. The way chosen depends on none of these figures. Then, by one of these ways (the owner's word):
 - **a. Wanted by a reader** (recommended). The scale is asked while a job runs (a charge, a purge, a calibration) and for 5 s after anything reads a weight (the screen's page, the web's live weight, the API, the console). Otherwise it is not asked. A weight not asked for longer than that reads as none: `null` in the API and "?" on the screen, as a scale that is not known reads. A quiet is not counted in the scale's rhythm. The scale is free whenever nobody watches its weight. Cost: a web page left open on the live weight keeps the scale asked. The page says so beside the weight ("the scale is read while this page is open").
 - **b. Only during a job:** the reporter's third option. It is simpler, but with a G&G no weight shows on the web or the screen until a charge starts.
 - **c. A person lets the scale go:** a row "Free the scale" for a time. A feature to find and remember, and no weight meanwhile.
@@ -60,14 +61,15 @@ The asking rate stays 250 ms while the scale is asked. During a charge the scale
 ## How the unit shows it works
 
 All on the Pico W with the G&G read, its jumper settled first. This is application-layer work, so one unit is enough (AGENTS.md).
-- **Gate 1:** the 50 zeros with the gate built, none lost. A charge on the G&G zeroed from the screen while it waits for zero, then thrown for real by the owner. The README's "(unreliable)" removed in the same branch. On the simulated scale and the A&D: `charge_cycle` passes, and the A&D's zero and frames are as today's (`scale_frames`).
+- **Gate 1:** the 50 zeros with the gate built, none lost; and 50 more with the gap and the hold cut to half, none lost either, so the margin is at least twice what this scale needs. A charge on the G&G zeroed from the screen while it waits for zero, then thrown for real by the owner. The README's "(unreliable)" removed in the same branch. On the simulated scale and the A&D: `charge_cycle` passes, and the A&D's zero and frames are as today's (`scale_frames`).
 - **Gate 2:** on the stand-in (`tests/web_test.py`), the page's Zero enabled in `zeroing` and disabled while pouring and waiting for the cup. On the unit, a drift put right from the web while a throw waits for zero, and the throw starts. A drift past the band is refused, with the page showing the refusal.
 - **Gate 3:** at the idle main menu, the scale's own tare, calibration and unit keys work (the owner's hands). The web's live weight shows within a second of opening the page. A charge on the G&G reads as today (`scale_frames`). `menu_tour --compare` and `api_check` pass.
 
 ## To settle with the owner
 
 1. Gate 3's way: **a** is recommended.
-2. The issue's first option, calibration sent from the unit (`!q`): it is not proposed here. ADR-010 removed the scale's calibration ("no scale supports that"), but the G&G does list a calibrate command. With gate 3 the scale's own CAL key works whenever nothing reads the weight, and that is the reporter's preferred way.
+2. Whether the issue's reporter is asked to try gate 1's image on a JJ100B before it is released (a comment on the issue: the owner's word).
+3. The issue's first option, calibration sent from the unit (`!q`): it is not proposed here. ADR-010 removed the scale's calibration ("no scale supports that"), but the G&G does list a calibrate command. With gate 3 the scale's own CAL key works whenever nothing reads the weight, and that is the reporter's preferred way.
 
 ## Not in this ADR
 
