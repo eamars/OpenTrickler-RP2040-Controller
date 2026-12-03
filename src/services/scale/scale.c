@@ -461,6 +461,16 @@ void scale_tap_set(bool on) {
 }
 
 
+void scale_set_asking(bool on) {
+    scale_reader_set_asking(on);
+}
+
+
+bool scale_is_asking(void) {
+    return scale_reader_is_asking();
+}
+
+
 bool scale_tap_is_on(void) {
     return scale_tap_on;
 }

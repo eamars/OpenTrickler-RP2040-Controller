@@ -3,6 +3,7 @@
     sleeps until a byte comes (chip_serial_read_within), so a frame is published as it ends, not at the next poll.
 */
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "chip.h"
@@ -16,6 +17,19 @@
 
 // Asked from another task while the reader stands suspended; taken by the reader
 static volatile bool scale_reader_restart_asked = false;
+
+// Whether a make that is asked for its readings is asked (ADR-019, gate 1): the console's `scale ask off` stops it
+static volatile bool scale_reader_asking = true;
+
+
+void scale_reader_set_asking(bool on) {
+    scale_reader_asking = on;
+}
+
+
+bool scale_reader_is_asking(void) {
+    return scale_reader_asking;
+}
 
 
 void scale_reader_restart(void) {
@@ -52,7 +66,9 @@ void scale_reader_task(void *p) {
         if (make->request != NULL) {
             uint64_t now_us = chip_time_us();
             if (now_us >= next_request_us) {
-                scale_write(make->request, strlen(make->request));
+                if (scale_reader_asking) {
+                    scale_write(make->request, strlen(make->request));
+                }
                 next_request_us = now_us + (uint64_t) make->request_ms * 1000u;
             }
             wait_us = (uint32_t) (next_request_us - now_us);
