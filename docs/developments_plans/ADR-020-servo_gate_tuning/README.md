@@ -1,6 +1,6 @@
 # ADR-020: the servo gate set up by watching it
 
-Status: **Draft**, for the owner's approval. Written 2026-12-03 at the owner's ask ("Propose the servo gate calibration ADR"), from the gate that ADR-008 handed to ADR-009 and that ADR-009 left out ("The servo gate's tuning is not part of ADR-009"). Its first text is in git, `docs/developments_plans/ADR-009-controller_and_tuning/legacy/README.md`, "A gate: the servo gate tuned by eye". Revised 2026-12-04 with the owner's three requirements and four answers (below). Read in the code at `9b74d079` (main).
+Status: **Approved** 2026-12-04, not started (the owner: "Approve, but I won't build it tonight."). Gate 1, the mock-ups, comes first. Written 2026-12-03 at the owner's ask ("Propose the servo gate calibration ADR"), from the gate that ADR-008 handed to ADR-009 and that ADR-009 left out ("The servo gate's tuning is not part of ADR-009"). Its first text is in git, `docs/developments_plans/ADR-009-controller_and_tuning/legacy/README.md`, "A gate: the servo gate tuned by eye". Revised 2026-12-04 with the owner's three requirements and four answers (below). Read in the code at `9b74d079` (main).
 
 ## What we want
 
