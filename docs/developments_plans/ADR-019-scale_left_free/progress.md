@@ -36,4 +36,5 @@ On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
 - **The state:** `idle` after 5 minutes with no person's cause (the console's reads are none); `attended` after a write (an agent's hello); `busy` through a charge on the real G&G (`asks=1` throughout), `attended` after its stop. The load's target put back after (`saved=true`).
 - `charge_cycle` passed (30.000 of 30.000); `menu_tour` differs only on the Charge page and Calibration › Powder, each byte for byte the v2.0.1 tour's (the load the unit chose).
 - **The scale's keys at an idle unit with the web's Trickler page open: they respond** (the owner, 21:53: "Keys respond").
+- **The unit's zero while the scale is asked** (`rc_run.py scale_zeros --count 10`, the owner's 50 g put on and taken off, `state` read every 0.3 s throughout): 10 taken, 0 not, each in 0.6 to 1.0 s but one in 3.5 s; `VERDICT PASS`.
 - The JJ223BF calibrated itself a third time, again in a quiet, and stayed at `C----.-H` with the owner's 50 g on the pan until the owner set it right; nothing is designed for it (the owner).
