@@ -3,7 +3,9 @@ A stand-in for the unit, for work on its pages (ADR-003, gate 4): the portal as 
 build_web/, read again at each load, at the unit's own addresses,
 and API v1 answered from a recording of a real unit's replies. A write is checked against the recorded schema with
 the client's own checks (tools/remote_control/unit_api.py), refused as the unit would refuse it, and kept in memory
-until the stand-in stops. A charge started throws: its weight rises with each read of the charge, to its target.
+until the stand-in stops. A charge started throws: each throw waits for zero, then its weight rises with each read
+of the charge, to its target. With --drift the scale reads that much in place of zero at each charge's start, and
+the throw waits until it is zeroed, as a unit on a scale whose zero crept (ADR-019, gate 3).
 
     venv\\Scripts\\python tests\\web_test.py --record <host>    a unit's replies into tests/web_test_data.json
     venv\\Scripts\\python tests\\web_test.py [--port 8000]      the pages and the recording, at http://localhost:8000/
@@ -42,6 +44,8 @@ POUR_MS = 450                       # the charge moves on no faster than the pag
 STREAM_MAX = 3                      # the event stream (ADR-008, gate 2): at most this many at once, as the unit
 STREAM_KEEP_ALIVE_S = 15            # the state again after this long quiet
 HOLD_READS = 4                      # a throw's verdict held this many reads of the charge (2 s at the page's 500 ms)
+ZERO_BAND_MARGINS = 5               # a zero over the API while the throw waits for zero: within this many
+                                    # zero_mean_margin of zero (API_V1_ZERO_BAND_MARGINS, api_v1_commands.c)
 # The recording is kept in git: the owner's network is not. (The Wi-Fi key is never read: the unit never shows it)
 PRIVATE = {"/api/v1/network": {"ssid": "dummy_ssid", "address": "192.168.4.1"},
            "/api/v1/settings/wifi": {"ssid": "dummy_ssid"}}
@@ -125,13 +129,14 @@ def record(host):
 class StandIn:
     """The unit's state as the stand-in keeps it: the recorded replies, changed by the writes and actions."""
 
-    def __init__(self, replies, offer=None, ends="confirmed", hotspot=False):
+    def __init__(self, replies, offer=None, ends="confirmed", hotspot=False, drift=0.0):
         """
         Args:
             replies: the recording, path to reply.
             offer: an importance (normal, critical) for a release found from the start, or None: found by Check now.
             ends: how an update ends, one of ENDS: kept, gone back, refused at its check, or a power cut in its trial.
             hotspot: start as a unit never set up, on its own hotspot, as after a factory reset.
+            drift: what the scale reads in place of zero at each charge's start, until it is zeroed; 0, none.
         """
         self.replies = replies
         self.schema = replies["/api/v1/schema"]
@@ -152,6 +157,8 @@ class StandIn:
         self.poured_ms = 0              # when the charge last moved on
         self.events = []
         self.held = 0                   # reads of the charge since its last step, while the cup is lifted and returned
+        self.drift = drift
+        self.crept = 0.0                # the scale's zero now: the drift at a charge's start, 0 once zeroed
         self.started_ms = time.monotonic() * 1000
         self.add_event("system", "started", firmware=replies["/api/v1"]["firmware"]["version"])
         # ADR-009 step 1's calibration, its API provisional and the mock's alone until gate 3 makes the unit's
@@ -530,7 +537,14 @@ class StandIn:
     def pour(self):
         """A charge that runs: its weight rises at each read, and the throw ends at its target."""
         charge = self.replies["/api/v1/charge"]
-        if charge["state"] == "charging":
+        if charge["state"] == "zeroing":
+            # A throw waits for zero: it pours once the scale reads steady at zero, which a crept zero never does
+            charge["weight"] = self.crept
+            self.held += 1
+            if self.crept == 0 and self.held >= HOLD_READS // 2:
+                self.held = 0
+                charge.update(state="charging", weight=0.0)
+        elif charge["state"] == "charging":
             charge["weight"] = round(min(charge["weight"] + STEP, charge["target"]), 3)
             if charge["weight"] >= charge["target"]:
                 charge.update(state="waiting_for_cup_removal", in_throw=False,
@@ -556,9 +570,25 @@ class StandIn:
                     self.replies["/api/v1/system"]["activity"] = "none"
                     self.add_event("charge", "stopped", by="unit", reason="fault")
                     return
-                charge.update(state="charging", in_throw=True, throw=charge["throw"] + 1, weight=0.0)
+                charge.update(state="zeroing", in_throw=True, throw=charge["throw"] + 1, weight=self.crept)
                 self.add_event("throw", "started", throw=charge["throw"], target=charge["target"],
                                powder_profile=charge["powder_profile"], charge_profile=self.chosen)
+
+    def zero(self):
+        """POST /api/v1/scale/zero, by the unit's rules (api_v1.md, "A zero over the API")."""
+        charge = self.replies["/api/v1/charge"]
+        if charge["state"] in ("starting", "zeroing"):
+            band = ZERO_BAND_MARGINS * self.replies["/api/v1/settings/charge"]["zero_mean_margin"]
+            if abs(charge["weight"]) > band:
+                return 409, dict(error("weight_off_zero", f"the scale reads {charge['weight']:g}; over the API a zero "
+                                                          "puts right only a drift; empty the cup or put it on, or "
+                                                          "zero at the unit"), weight=charge["weight"])
+        elif self.replies["/api/v1/system"]["activity"] == "charge" and charge["state"] != "fault":
+            return 409, error("busy", "a throw pours, or the unit waits for the cup: a zero now would start a throw "
+                                      "on whatever is on the pan")
+        self.crept = 0.0
+        charge["weight"] = 0.0 if charge["state"] in ("starting", "zeroing") else charge["weight"]
+        return 200, self.replies["/api/v1/scale"]
 
     def write(self, method, path, body, pin=""):
         """
@@ -672,7 +702,9 @@ class StandIn:
             if values:
                 self.write_load(values)
             self.follow_load()
-            charge.update(state="charging", in_throw=True, throw=1, weight=0.0)
+            self.crept = self.drift
+            self.held = 0
+            charge.update(state="zeroing", in_throw=True, throw=1, weight=self.crept)
             system["activity"] = "charge"
             self.add_event("charge", "started", by="api", target=charge["target"],
                            powder_profile=charge["powder_profile"], charge_profile=self.chosen)
@@ -713,7 +745,7 @@ class StandIn:
             gate.update(ratio=body["ratio"], state={0: "open", 1: "closed"}.get(body["ratio"], "partial"))
             return 200, gate
         if path == "/api/v1/scale/zero":
-            return 200, {"zeroed": True}
+            return self.zero()
         if path == "/api/v1/update/start":
             return self.update_start(body)
         if path == "/api/v1/update/install":
@@ -905,11 +937,14 @@ def main():
                         help="start as a unit never set up, on its own hotspot, as after a factory reset")
     parser.add_argument("--update-ends", choices=ENDS, default="confirmed",
                         help="how an update ends: kept, gone back, refused at its check, or a power cut in its trial")
+    parser.add_argument("--drift", type=float, default=0.0,
+                        help="the scale reads this in place of zero at each charge's start, until zeroed (ADR-019)")
     args = parser.parse_args()
     if args.record:
         record(args.record)
         return
-    stand_in = StandIn(json.loads(DATA.read_text(encoding="utf-8")), args.offer, args.update_ends, args.hotspot)
+    stand_in = StandIn(json.loads(DATA.read_text(encoding="utf-8")), args.offer, args.update_ends, args.hotspot,
+                       args.drift)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(stand_in))
     print(f"the pages and {len(stand_in.replies)} recorded paths at http://127.0.0.1:{args.port}/")
     server.serve_forever()
