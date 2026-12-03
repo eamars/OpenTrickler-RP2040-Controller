@@ -1,6 +1,6 @@
 # ADR-021: one known password for the unit's hotspot, so a unit with no screen can be set up
 
-Status: **Draft**, for the owner's approval. Written 2026-12-04 at the owner's ask: "draft another ADR to revert the random password in the AP mode. The original intention was to allow people to commission even without the mini 12864 display, as the display is not mandatory." Read in the code and the documents at `d760bb65` (main), and in v1.21's tag.
+Status: **Approved** 2026-12-04, not started (the owner: "Approve, but not build."). Written 2026-12-04 at the owner's ask: "draft another ADR to revert the random password in the AP mode. The original intention was to allow people to commission even without the mini 12864 display, as the display is not mandatory." Read in the code and the documents at `d760bb65` (main), and in v1.21's tag.
 
 ## What we want
 
