@@ -84,3 +84,26 @@ On the Pico W with the G&G JJ223BF, 21:38 to 21:52:
 **Not run:**
 - The Pico 2 W itself, by the owner's word; its baseline's Display page comes from the ESP32.
 - A charge's colours seen at the unit: a job is busy, so the lights are lit, by the code.
+
+## Gate 3: the web's Zero while a throw waits for zero
+
+**Gate 3 closed 2026-12-04**, and with it ADR-019, built on `adr019_gate3` (`a667644e`) from gate 2's branch. The owner: "Continue with gate 3, and I will review the PR at the same time".
+
+**What was built:**
+- **The page's Zero** (`trickler.js`) is enabled while no charge runs, and in `starting` and `zeroing`: the throw waits for zero, and a zero puts right a drift. It is disabled while a throw pours (`charging`) and while the unit waits for the cup, where a zero would start a throw on whatever is on the pan.
+- **The API's rule is unchanged.** Past 5 times `zero_mean_margin` it refuses (`409 weight_off_zero`), and the page shows the unit's own words, which end "or zero at the unit". No firmware changed but the page.
+- **The stand-in** (`tests/web_test.py`) waits for zero as a unit does: each throw begins in `zeroing`, and moves on once the scale reads zero. `--drift <weight>` holds a crept zero at each charge's start until it is zeroed. A zero is judged by the unit's rules: busy while a throw pours or the unit waits for the cup, and the band in `starting` and `zeroing`.
+
+**On the stand-in** (2026-12-04, 01:12 to 01:16), in the browser pane:
+- **A drift of 0.05:** the throw waited in Zeroing at 0.05 with Zero enabled. Zero answered "Zeroed." and the throw poured.
+- **Zero through the throw:** disabled in `charging`, `waiting_for_cup_removal` and `waiting_for_cup_return`; enabled again in the next throw's `zeroing`.
+- **A drift of 0.5,** past the band of 0.1: Zero answered "Not zeroed: the scale reads 0.5; over the API a zero puts right only a drift; empty the cup or put it on, or zero at the unit", and the throw went on waiting.
+
+**On the ESP32-S3-Pico** (2.0.1-24, `a667644e`, flashed through its USB; the settings' copy unchanged by the flash), 01:21 to 01:23. The simulated scale held a drift (`sim weight`); the load pointed live at a calibrated powder, put back after:
+- **A drift of 0.05:** the unit waited for zero at 0.05, and the page's Zero was enabled. Pressed at 01:21:24, it answered "Zeroed.": the unit took the zero.
+- **The throw moved on:** a forced weight is not cleared by the simulated scale's zero, so the console let it go at 01:22:25, as the scale would read nought after a zero. The throw poured from 01:22:27 and ended 5.000 of 5.000.
+- **Zero through the throw:** disabled from `charging` through `waiting_for_cup_removal`; enabled again when the charge stopped.
+- **A drift of 0.5:** at 01:22:55 the page's Zero answered "Not zeroed: the scale reads 0.5; … or zero at the unit". The unit logged its refusal (`409 weight_off_zero`). The throw still waited at 0.500 a minute later, when it was stopped.
+- **The run's own end:** `VERDICT FAIL`, on its last lines alone. The `sim off` and the load's revert were sent at once after the stop, while the charge was still ending, and were refused (`busy`). The simulated scale went off with the next line; the load was reverted by a second run (01:24). The settings were then compared with the copy taken before the flash: `VERDICT PASS`.
+
+**Not run:** a real scale's drift on a unit. The unit's zero through the asks was counted on the G&G in gate 1 (10 of 10), and the API's rule is the one review D3 built.
