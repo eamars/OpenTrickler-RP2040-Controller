@@ -1462,8 +1462,8 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
                 write_optional_string(buf, room, len, "refused_while", refused_name(resource));
                 // A PATCH takes what it can of a body and names the rest (ADR-024: agents took a name it lacked
                 // for a refusal, or never saw it named)
-                http_json_raw(buf, room, len, ",\"unknown_fields\":\"ignored, not refused: the reply's 'ignored', "
-                                              "first, names them. A PATCH is live at once: there is no dry run\"");
+                http_json_raw(buf, room, len, ",\"unknown_fields\":\"ignored, and named in the reply's 'ignored', at "
+                                              "its start. A PATCH is live at once\"");
                 http_json_raw(buf, room, len, ",\"fields\":[");
             }
             else if (schema->field <= resource->field_count) {
