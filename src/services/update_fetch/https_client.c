@@ -60,10 +60,10 @@ typedef struct {
 // One fetch at a time, under the lock: these are its
 static SemaphoreHandle_t https_lock = NULL;
 /*
- * The hop's address, then the next's from its redirect: nothing reads the one once its request is sent. From the
- * FreeRTOS heap at its own length, counted as mbedTLS's blocks are: a redirect to GitHub's asset host is some 1,000
- * characters and may be twice that, the first hop's a hundred, and the Pico W has neither the RAM at link time for
- * the longest nor the heap, beside a handshake, to hold it for every hop
+ * The hop's address, then the next's from its redirect. From the FreeRTOS heap at its own length, counted as
+ * mbedTLS's blocks are, and given back as soon as the hop's request is made from it, before its handshake: a redirect
+ * to GitHub's asset host is some 1,000 characters and may be twice that, and the Pico W has neither the RAM at link
+ * time for the longest nor the heap to hold it beside a handshake
  */
 static char *https_url = NULL;
 static mbedtls_ssl_context https_ssl;
@@ -400,6 +400,18 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
         https_fail("not an http or https URL", 0);
         return false;
     }
+    // The port is named in Host only when it is not the scheme's own. GitHub's API asks for a User-Agent
+    bool own_port = strcmp(url.port, url.tls ? "443" : "80") == 0;
+    int request_len = snprintf(https_line, HTTPS_LINE_MAX, "GET %s HTTP/1.1\r\nHost: %s%s%s\r\n"
+                               "User-Agent: OpenTrickler/%s\r\nAccept: */*\r\nConnection: close\r\n\r\n", url.path,
+                               url.host, own_port ? "" : ":", own_port ? "" : url.port, version_string);
+    if (request_len < 0 || request_len >= HTTPS_LINE_MAX) {
+        https_fail("the request is too long", 0);
+        return false;
+    }
+    // The address is not read again: given back before the handshake, which is the fetch's most memory
+    https_free(https_url);
+    https_url = NULL;
     https_conn_t conn = {.fd = https_connect(&url), .tls = url.tls};
     if (conn.fd < 0) {
         return false;
@@ -410,16 +422,6 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
         return false;
     }
 
-    // The port is named in Host only when it is not the scheme's own. GitHub's API asks for a User-Agent
-    bool own_port = strcmp(url.port, url.tls ? "443" : "80") == 0;
-    int request_len = snprintf(https_line, HTTPS_LINE_MAX, "GET %s HTTP/1.1\r\nHost: %s%s%s\r\n"
-                               "User-Agent: OpenTrickler/%s\r\nAccept: */*\r\nConnection: close\r\n\r\n", url.path,
-                               url.host, own_port ? "" : ":", own_port ? "" : url.port, version_string);
-    if (request_len < 0 || request_len >= HTTPS_LINE_MAX) {
-        https_fail("the request is too long", 0);
-        https_close(&conn);
-        return false;
-    }
     if (https_write(&conn, https_line) != 0) {
         https_fail("the request was not sent", 0);
         https_close(&conn);
@@ -473,8 +475,7 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
                 else {
                     memcpy(next, value, (size_t) next_len);
                 }
-                https_free(https_url);      // url's host and port are its own copies; its path is not read again
-                https_url = next;
+                https_url = next;           // this hop's was given back once its request was made
                 *redirected = true;
             }
         }
