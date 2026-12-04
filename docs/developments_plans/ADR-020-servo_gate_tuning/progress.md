@@ -184,4 +184,4 @@ At the owner's word ("Test together with the ADR-020. I need you to assume the c
 
 ## The owner's test of a real gate, 2026-12-04
 
-On the ESP32 in the Pico 2 W's controller, with the gate fitted. Which image it ran was not said: the sheet was written for `2.0.1-65`, and the release review's `2.0.1-73` (#163, which changed how the walk takes a Save or a Swap given twice, or with a stop) was on the unit the same day. The owner signed it off: "I have tested the servo gate calibration function and I'm happy with the change." No finding was reported, so nothing was changed. Row 12 of `sign_off.md`, Claude's `charge_cycle` with the gate, was not run.
+On the ESP32 in the Pico 2 W's controller, with the gate fitted. It ran `2.0.1-73` (`93a64e80`, the owner's word), main's code with #163, the release review's fixes, among them how the walk takes a Save or a Swap given twice, or with a stop; the sheet was written for `2.0.1-65`. The owner signed it off: "I have tested the servo gate calibration function and I'm happy with the change." No finding was reported, so nothing was changed. Row 12 of `sign_off.md`, Claude's `charge_cycle` with the gate, was not run.
