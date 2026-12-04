@@ -36,6 +36,11 @@ FOLLOW_PER_S = 25.0                 # GATE_FOLLOW_PER_S: the whole travel in 4 s
 TRY_ROUNDS = 3                      # GATE_WALK_TRY_ROUNDS
 TRY_HOLD_S = 0.5                    # GATE_WALK_TRY_HOLD_MS
 FLOWS = {flow["name"]: flow for flow in STEPS["flows"]}
+# Every answer a step of either part takes, each once, in the order the steps give them
+ANSWERS = list(dict.fromkeys(word for flow in STEPS["flows"] for step in flow["steps"]
+                             for word in (step["answer"], step["action_answer"],
+                                          *(choice["answer"] for choice in step["choices"] or []))
+                             if word))
 STEP_NAMES = [step["name"] for step in FLOWS["walk"]["steps"]]
 CHECK_MOVE_S = 1.5                  # the check's move and its hold before the servos are let go
 
@@ -72,9 +77,11 @@ def position_interface(replies):
     for path in (PATH, f"{PATH}/view"):
         replies["/api/v1"]["resources"].append({"path": path, "methods": ["GET"], "about": "the gate's walk"})
     actions = replies["/api/v1/schema"]["actions"]
-    for verb, fields in (("start", [{"name": "part", "type": "choice", "choices": [{"value": "walk"}], "required": False}]),
+    # Its parts and answers from the firmware's own tables, so they follow it
+    parts = [{"value": flow["name"]} for flow in STEPS["flows"]]
+    for verb, fields in (("start", [{"name": "part", "type": "choice", "choices": parts, "required": False}]),
                          ("answer", [{"name": "answer", "type": "choice", "required": True,
-                                      "choices": [{"value": word} for word in ("continue", "keep", "try", "save")]}]),
+                                      "choices": [{"value": word} for word in ANSWERS]}]),
                          ("move", [{"name": "to", "type": "number", "min": 0, "max": 100, "required": False},
                                    {"name": "steps", "type": "integer", "required": False}]),
                          ("stop", [])):

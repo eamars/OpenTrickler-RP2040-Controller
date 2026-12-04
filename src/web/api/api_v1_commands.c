@@ -2418,7 +2418,9 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/stop\",\"fields\":[],\"refused_while\":\"never\","
     "\"about\":\"stops whatever job runs, or a start asked and not yet begun; never fails\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/start\",\"fields\":[{\"name\":\"part\",\"type\":"
-    "\"choice\",\"choices\":[\"cup\",\"scale\",\"powder\"],\"required\":true},{\"name\":\"profile\",\"type\":"
+    "\"choice\",\"choices\":["
+    "{\"value\":\"cup\"},{\"value\":\"scale\"},{\"value\":\"powder\"}],\"required\":true},"
+    "{\"name\":\"profile\",\"type\":"
     "\"integer\",\"about\":\"a powder's part: the profile calibrated, the powder in the hopper; without it, the one "
     "the charge uses\"}],\"refused_while\":\"a_job_runs\",\"about\":\"starts a part of the calibration (202), the "
     "empty cup on the scale first. 409 busy, 409 driver_fault, 409 no_scale (the stored make of scale is not in "
@@ -2426,7 +2428,9 @@ static const char *const api_v1_schema_actions[] = {
     "tubes\","
     "\"example\":{\"part\":\"powder\",\"profile\":2}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/answer\",\"fields\":[{\"name\":\"answer\","
-    "\"type\":\"choice\",\"choices\":[\"next\",\"full\",\"keep\",\"done\",\"go_on\"],\"required\":true}],"
+    "\"type\":\"choice\",\"choices\":["
+    "{\"value\":\"next\"},{\"value\":\"full\"},{\"value\":\"keep\"},{\"value\":\"done\"},"
+    "{\"value\":\"go_on\"}],\"required\":true}],"
     "\"refused_while\":\"never\",\"about\":\"the person's answer at a step: next at cup_on, full at fill, keep "
     "at keep, done at empty and failed, go_on at paused. 409 not_now at another step, 409 not_running\","
     "\"example\":{\"answer\":\"next\"}}",
@@ -2453,7 +2457,9 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/wifi/join\",\"fields\":[{\"name\":\"ssid\",\"type\":\"string\","
     "\"min_length\":1,\"max_length\":31,\"about\":\"the network's name\"},{\"name\":\"password\",\"type\":\"string\","
     "\"max_length\":63,\"about\":\"its key, 8 to 63 bytes with security; never sent back\"},{\"name\":\"auth\","
-    "\"type\":\"choice\",\"choices\":[\"open\",\"wpa_tkip\",\"wpa2_aes\",\"wpa2_mixed\"],\"about\":\"its security, as "
+    "\"type\":\"choice\",\"choices\":["
+    "{\"value\":\"open\"},{\"value\":\"wpa_tkip\"},{\"value\":\"wpa2_aes\"},"
+    "{\"value\":\"wpa2_mixed\"}],\"about\":\"its security, as "
     "the networks name it; wpa2_mixed without it\"}],\"refused_while\":\"never\",\"about\":\"the set-up's join (202, "
     "with GET /api/v1/network's reply, its station joining): the unit stays its own hotspot meanwhile, so the page "
     "that asked it reads the end in the station: joined (the network stored and in effect, no restart) or failed "
@@ -2461,7 +2467,9 @@ static const char *const api_v1_schema_actions[] = {
     "network, which a join would leave; 409 busy while a scan or a join runs\",\"example\":{\"ssid\":\"Smith home\","
     "\"password\":\"its password\",\"auth\":\"wpa2_mixed\"}}",
     "{\"method\":\"PATCH\",\"path\":\"/api/v1/setup\",\"fields\":[{\"name\":\"step\",\"type\":\"choice\","
-    "\"choices\":[\"wifi\",\"scale\",\"motors\",\"gate\",\"ready\"],\"about\":\"the step the page is on\"},{\"name\":\"network\","
+    "\"choices\":["
+    "{\"value\":\"wifi\"},{\"value\":\"scale\"},{\"value\":\"motors\"},{\"value\":\"gate\"},"
+    "{\"value\":\"ready\"}],\"about\":\"the step the page is on\"},{\"name\":\"network\","
     "\"type\":\"string\",\"max_length\":31,\"about\":\"on the Wi-Fi step, the network chosen, or null\"}],"
     "\"refused_while\":\"never\",\"about\":\"the set-up's step as the page goes on (200, GET /api/v1/setup's reply): "
     "the unit keeps it, so its screen shows the same stage and a page that lost the hotspot reads where it is; a "
