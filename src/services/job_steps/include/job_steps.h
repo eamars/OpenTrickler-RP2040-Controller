@@ -23,6 +23,9 @@ typedef enum : uint8_t {
     JOB_STEP_ADJUST,        // a job's screen whose turn acts (the cup's fill): the click its answer; on the screen
                             // its way out is Back, the title's "<"
     JOB_STEP_RESULT,        // notes ending in their button, the answer; Back asks the job's discard question
+    JOB_STEP_CONTROL,       // a control (the walk's speeds, ADR-020 gate 4): its action's row (its value the view's
+                            // text, its click its action's answer), then the settings' own rows, set in their rows;
+                            // the way out at the left, the answer at the right
 } job_step_kind_t;
 
 #define JOB_STEP_LINES 3
@@ -40,6 +43,19 @@ typedef struct {
     const char *key;                        // the answer's word on its key ("Next"); NULL: the step waits for none
     const char *answer;                     // the word the answer sends ("next"); with key
     const char *help;                       // a sentence the web shows under the lines; NULL: none
+    bool out_asks;                          // its way out asks the job's discard question first (a result's always
+                                            // does): what the job set is put back on Discard
+    // An adjust whose figure a client may set at once (the walk's slider, ADR-020 gate 4): its range and the step of
+    // a detent, in the figure's unit. range_step 0: none, the turn alone sets it (the cup's fill)
+    float range_min;
+    float range_max;
+    float range_step;
+    // A control's rows: its action ("Try it"), whose click sends action_answer, then the fields of a settings resource
+    // (its path as the settings name it, "settings/gate"), NULL past the last
+    const char *action;
+    const char *action_answer;
+    const char *path;
+    const char *const *fields;
 } job_step_t;
 
 // A part of a job: its steps, in no order the job must keep (the job says which step it is at)

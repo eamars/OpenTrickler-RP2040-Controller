@@ -212,6 +212,28 @@ static float held_float(const uint8_t *at) {
 }
 
 
+// A number as the interface gives it: as held, or converted and to a tenth (shown_scale)
+static float shown_number(const setting_field_t *field, float held) {
+    if (field->shown_scale == 0.0f) {
+        return held;
+    }
+    return roundf((held * field->shown_scale + field->shown_offset) * 10.0f) / 10.0f;
+}
+
+
+// A number given in the interface's units, as the struct holds it: the value held kept when the one given is what it
+// reads as, so a value written back as read changes nothing stored
+static float held_number(const setting_field_t *field, double given, float was) {
+    if (field->shown_scale == 0.0f) {
+        return (float) given;
+    }
+    if (isfinite(was) && fabs((double) shown_number(field, was) - given) < 0.05) {
+        return was;
+    }
+    return (float) ((given - field->shown_offset) / field->shown_scale);
+}
+
+
 static const setting_choice_t *choice_held(const setting_field_t *field, uint32_t held) {
     for (uint8_t idx = 0; idx < field->choice_count; idx += 1) {
         if ((uint32_t) field->choices[idx].held == held) {
@@ -245,7 +267,7 @@ static void write_value(const setting_field_t *field, const uint8_t *base, char 
                 http_json_raw(out, room, len, "null");
             }
             else {
-                http_json_float(out, room, len, held_float(at));
+                http_json_float(out, room, len, shown_number(field, held_float(at)));
             }
             break;
         case SETTING_INTEGER:
@@ -511,7 +533,7 @@ static bool read_value(const setting_field_t *field, const http_json_member_t *m
                 put_uint(at, field->size, (uint32_t) value);
             }
             else {
-                float narrow = (float) value;
+                float narrow = held_number(field, value, held_float(at));
                 memcpy(at, &narrow, sizeof(narrow));
             }
             return true;
@@ -624,8 +646,10 @@ static bool store(const settings_resource_t *resource, activity_by_t by) {
  * console's, so a later version's copy restores onto this one; the owner, 2026-11-26), or refused (the firmware's
  * own writes: a name it does not have is its own mistake).
  */
+// A write by name; with from, each named field takes its bytes from that copy of the struct, its value not read
 static void settings_patch(const settings_resource_t *resource, int32_t id, const http_json_member_t *members,
-                           size_t count, bool console, bool ignore_unknown, activity_by_t by, outcome_t *outcome) {
+                           size_t count, bool console, bool ignore_unknown, activity_by_t by, outcome_t *outcome,
+                           const uint8_t *from) {
     memset(outcome, 0, sizeof(*outcome));
     outcome->status = 200;
     if (!activity_try_lock(SETTINGS_LOCK_WAIT_MS)) {
@@ -667,7 +691,10 @@ static void settings_patch(const settings_resource_t *resource, int32_t id, cons
             fail(outcome, 400, "read_only", field, "%s is read only", field->name);
             goto done;
         }
-        if (!read_value(field, member, console, proposed, outcome)) {
+        if (from != NULL) {
+            memcpy(proposed + field->offset, from + field->offset, field->size);
+        }
+        else if (!read_value(field, member, console, proposed, outcome)) {
             goto done;
         }
         given[field_idx] = true;
@@ -865,7 +892,7 @@ void settings_api_patch(const settings_request_t *request, settings_answer_t *re
         return;
     }
     outcome_t outcome;
-    settings_patch(resource, id, members, count, false, true, ACTIVITY_BY_API, &outcome);
+    settings_patch(resource, id, members, count, false, true, ACTIVITY_BY_API, &outcome, NULL);
     if (outcome.status != 200) {
         reply_outcome(reply, &outcome);
         return;
@@ -1222,6 +1249,7 @@ static void write_field_schema(const settings_resource_t *resource, const settin
     write_optional_string(out, room, len, "group", field->group);
     write_optional_string(out, room, len, "type", type_name(field));
     write_optional_string(out, room, len, "unit", field->unit);
+    write_optional_string(out, room, len, "short_unit", field->short_unit);
     // Limits and a step are a number's: a table leaves them 0 for a field of another type
     if (field_is_number(field)) {
         write_optional_float(out, room, len, "min", field->min);
@@ -1546,7 +1574,43 @@ const char *settings_write_by(const char *path, const char *name, const char *va
     http_json_member_t member = {.name = name, .name_len = strlen(name), .kind = HTTP_JSON_STRING,
                                  .value = value, .value_len = strlen(value)};
     outcome_t outcome;
-    settings_patch(resource, id, &member, 1, true, false, by, &outcome);
+    settings_patch(resource, id, &member, 1, true, false, by, &outcome, NULL);
+    if (outcome.status != 200) {
+        snprintf(settings_why, sizeof(settings_why), "%s", outcome.message);
+        return settings_why;
+    }
+    return NULL;
+}
+
+
+bool settings_copy(const char *path, void *out, size_t room) {
+    int32_t id;
+    const settings_resource_t *resource = screen_resource(path, &id);
+    if (resource == NULL || room < resource->size || !activity_try_lock(SETTINGS_LOCK_WAIT_MS)) {
+        return false;
+    }
+    memcpy(out, resource->live(id), resource->size);
+    activity_unlock();
+    return true;
+}
+
+
+const char *settings_put_back_by(const char *path, const void *copy, const char *const names[], size_t count,
+                                 activity_by_t by) {
+    int32_t id;
+    const settings_resource_t *resource = screen_resource(path, &id);
+    if (resource == NULL || count > SETTINGS_WRITE_BY_MAX) {
+        snprintf(settings_why, sizeof(settings_why), "no such resource, or more than %d fields: %s",
+                 SETTINGS_WRITE_BY_MAX, path);
+        return settings_why;
+    }
+    http_json_member_t members[SETTINGS_WRITE_BY_MAX];
+    for (size_t idx = 0; idx < count; idx += 1) {
+        members[idx] = (http_json_member_t) {.name = names[idx], .name_len = strlen(names[idx]),
+                                             .kind = HTTP_JSON_STRING, .value = "", .value_len = 0};
+    }
+    outcome_t outcome;
+    settings_patch(resource, id, members, count, true, false, by, &outcome, copy);
     if (outcome.status != 200) {
         snprintf(settings_why, sizeof(settings_why), "%s", outcome.message);
         return settings_why;
@@ -1599,7 +1663,7 @@ const char *settings_write_and_store_by(const char *path, const char *const name
                                              .value_len = strlen(values[idx])};
     }
     outcome_t outcome;
-    settings_patch(resource, id, members, count, true, false, by, &outcome);
+    settings_patch(resource, id, members, count, true, false, by, &outcome, NULL);
     if (outcome.status != 200) {
         snprintf(settings_why, sizeof(settings_why), "%s", outcome.message);
         return settings_why;
@@ -1695,7 +1759,7 @@ void settings_console(const char *args, char *reply, size_t reply_size, settings
             args = skip_spaces(args + pair_len);
         }
         outcome_t outcome;
-        settings_patch(resource, id, members, count, true, true, ACTIVITY_BY_CONSOLE, &outcome);
+        settings_patch(resource, id, members, count, true, true, ACTIVITY_BY_CONSOLE, &outcome, NULL);
         if (outcome.status != 200) {
             const char *field_name = outcome.field != NULL ? outcome.field->name :
                                      outcome.field_name[0] ? outcome.field_name : "-";

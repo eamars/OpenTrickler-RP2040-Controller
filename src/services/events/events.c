@@ -72,7 +72,7 @@ bool events_get(uint32_t seq, event_t *event) {
 
 static const char *source_name(uint8_t source) {
     static const char *const names[] = {"charge", "throw", "purge", "motors", "system", "update", "setting", "setup",
-                                        "wifi", "calibration"};
+                                        "wifi", "calibration", "gate_walk"};
     return source < sizeof(names) / sizeof(names[0]) ? names[source] : "other";
 }
 
@@ -193,6 +193,7 @@ void events_write_json(const event_t *event, char *out, size_t room, size_t *len
             }
             break;
         case EVENT_SOURCE_CALIBRATION:
+        case EVENT_SOURCE_GATE_WALK:
             // Its part; who started or stopped it, and why it stopped
             http_json_member(out, room, len, "part");
             http_json_string(out, room, len, event->text != NULL ? event->text : "none");

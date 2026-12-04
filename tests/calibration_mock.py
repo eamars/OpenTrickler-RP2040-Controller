@@ -23,7 +23,7 @@ from pathlib import Path
 
 PATH = "/api/v1/calibration"
 # The calibration's steps as the firmware's tables give them (ADR-020, gate 3)
-STEPS = json.loads((Path(__file__).resolve().parent / "web_test_steps.json").read_text(encoding="utf-8"))
+STEPS = json.loads((Path(__file__).resolve().parent / "web_test_steps.json").read_text(encoding="utf-8"))["calibration"]
 ZERO_S = 1.5                    # the scale zeroed with the empty cup, as the mock plays it
 SCALE_S = 24.0                  # a scale's part (the bench's took about 2 minutes)
 POWDER_S = 30.0

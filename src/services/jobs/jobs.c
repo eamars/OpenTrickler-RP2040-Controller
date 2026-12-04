@@ -19,7 +19,7 @@ static volatile bool jobs_ended = false;
 static volatile uint8_t jobs_exit_form = JOBS_EXIT_MAIN_MENU;
 
 // What runs for each job, by its activity; NULL for an activity that is no job, or whose module the build leaves out
-#define JOBS_KINDS (ACTIVITY_CALIBRATION + 1)
+#define JOBS_KINDS (ACTIVITY_GATE_WALK + 1)
 static uint8_t (*jobs_run[JOBS_KINDS])(void);
 
 

@@ -30,6 +30,7 @@
 #include "profile.h"
 #include "scale.h"
 #include "gate.h"
+#include "gate_walk.h"
 #include "settings.h"
 #include "setup.h"
 #include "system_control.h"
@@ -78,6 +79,8 @@ struct menu_row {
     int (*current)(void);
     const char *(*choose)(int idx);                                         // NULL when done, else why not
     bool bold;                                                              // a heading, on notes
+    bool opens;                                                             // ROW_ACTION: it opens a screen of its
+                                                                            // own (a job's), drawn as a page's row
 };
 
 // What kind of screen a page is drawn as (the skill embedded-ui-design, rule 5)
@@ -690,6 +693,7 @@ typedef enum {
     STAGE_NOT_JOINED,
     STAGE_SCALE,
     STAGE_MOTORS,
+    STAGE_GATE,
     STAGE_READY,
     STAGE_DONE,
 } setup_stage_t;
@@ -706,6 +710,8 @@ static setup_stage_t setup_stage(const frame_t *frame) {
             return STAGE_READY;
         case SETUP_STEP_MOTORS:
             return STAGE_MOTORS;
+        case SETUP_STEP_GATE:
+            return STAGE_GATE;
         case SETUP_STEP_SCALE:
             return STAGE_SCALE;
         case SETUP_STEP_CODE:
@@ -1047,7 +1053,8 @@ static void value_setting_step(const menu_row_t *row, char *out, size_t room) {
         snprintf(out, room, "?");
         return;
     }
-    snprintf(out, room, "%.*f", step_decimals(field->edit_step), (double) strtof(text, NULL));
+    snprintf(out, room, "%.*f%s", step_decimals(field->edit_step), (double) strtof(text, NULL),
+             field->short_unit != NULL ? field->short_unit : "");
 }
 
 
@@ -1260,11 +1267,12 @@ static const char *gate_move(gate_ratio_t ratio) {
     }
     activity_lock();
     bool in_throw = activity_in_throw();
-    if (!in_throw) {
+    bool walking = activity_get() == ACTIVITY_GATE_WALK;
+    if (!in_throw && !walking) {
         gate_set_ratio(ratio, false);
     }
     activity_unlock();
-    return in_throw ? "not while a throw pours" : NULL;
+    return in_throw ? "not while a throw pours" : (walking ? "not while it is set up" : NULL);
 }
 
 
@@ -1285,9 +1293,35 @@ static void act_gate(const menu_row_t *row) {
 }
 
 
-// A shutter's end being set: the gate goes to it, so the end is seen as it is set
+// A shutter's end being set: that shutter alone goes to it, followed at the walk's pace, so the end is seen as it is
+// set (ADR-020, gate 4, D7: one way to set an end, wherever it is set). Not while a job holds the gate
 static void gate_show_end(const menu_row_t *row) {
-    gate_move(strstr(row->name, "close") != NULL ? GATE_RATIO_CLOSED : GATE_RATIO_OPEN);
+    char text[16];
+    if (!gate_enabled() || activity_job_runs() || !settings_read_text(row->path, row->name, text, sizeof(text))) {
+        return;
+    }
+    gate_move_shutter(strncmp(row->name, "shutter1", 8) == 0 ? 1 : 0, strtof(text, NULL));
+}
+
+
+// The walk (ADR-020, gate 4), offered while the gate is fitted
+static bool gate_fitted(void) {
+    return gate_present() && gate_enabled();
+}
+
+
+static void act_gate_walk(const menu_row_t *row) {
+    (void) row;
+    gate_walk_start_result_t result = gate_walk_request_start(NULL, ACTIVITY_BY_BUTTON);
+    if (result == GATE_WALK_START_OFF) {
+        push_message("Not fitted", "Turn on Fitted", "first");
+    }
+    else if (result == GATE_WALK_START_NO_STORAGE) {
+        push_message("No settings memory", "Set up", "cannot start");
+    }
+    else if (result == GATE_WALK_START_BUSY) {
+        push_message("Not now", "A job runs", NULL);
+    }
 }
 
 
@@ -1425,18 +1459,22 @@ static const menu_row_t rows_display[] = {
 static const menu_page_t page_display = {.id = "settings/display", .title = "Display", .rows = rows_display,
                                          .row_count = ROW_COUNT(rows_display)};
 
-// The servo gate: on or off, the shutters moved, and their ends set while the servo shows them
+// The servo gate: on or off, set up by watching it, the shutters moved, their ends set while the shutter shows them,
+// its speeds (ADR-020, gate 4)
 static const menu_row_t rows_gate[] = {
     {.kind = ROW_TOGGLE, .value = value_setting_toggle, .act = act_toggle, .path = "settings/gate", .name = "enable"},
+    {.label = "Set up", .kind = ROW_ACTION, .act = act_gate_walk, .shown = gate_fitted, .opens = true},
     {.label = "Shutters", .kind = ROW_ACTION, .value = value_gate, .act = act_gate},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_close_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_close_position",
      .stepped = gate_show_end},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_open_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_open_position",
      .stepped = gate_show_end},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_close_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_close_position",
      .stepped = gate_show_end},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_open_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_open_position",
      .stepped = gate_show_end},
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "close_speed_per_s"},
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "open_speed_per_s"},
 };
 static const menu_page_t page_gate = {.id = "settings/gate", .title = "Servo gate", .rows = rows_gate,
                                       .row_count = ROW_COUNT(rows_gate), .shown = gate_present};
@@ -2095,6 +2133,8 @@ static void cleanup_key(frame_t *frame, menu_key_t key) {
  */
 static void notes_key(frame_t *frame, menu_key_t key, uint8_t last, bool notes, void (*back)(frame_t *frame),
                       void (*press)(frame_t *frame));
+static void inplace_refused(const char *why);
+static const char *setting_detent(const char *path, const char *name, bool forward);
 
 static const job_desc_t *steps_job(const frame_t *frame) {
     const job_desc_t *job = job_steps_of(frame->job);
@@ -2171,18 +2211,79 @@ static void steps_press(frame_t *frame) {
 }
 
 
+// A control's rows: its action, then its settings' fields
+static int control_rows(const job_step_t *step) {
+    int rows = 1;
+    while (step->fields != NULL && step->fields[rows - 1] != NULL) {
+        rows += 1;
+    }
+    return rows;
+}
+
+
+/*
+ * A control (the walk's speeds, as mocked): the focus from the title (Back) down its rows to its two softkeys. Its
+ * action's row is clicked to act ("Try it"); a setting's row is clicked to set it, the turn moving it a detent live, a
+ * click or Back ending it, its store left to the answer (Save); Cancel and the title ask the discard question
+ */
+static void steps_control_key(frame_t *frame, const job_desc_t *job, const job_step_t *step, menu_key_t key) {
+    int rows = control_rows(step);
+    if (frame->editing) {
+        if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
+            const char *why = setting_detent(step->path, step->fields[frame->focus - 1], key == MENU_KEY_NEXT);
+            if (why != NULL) {
+                frame->editing = false;
+                inplace_refused(why);
+            }
+        }
+        else {
+            frame->editing = false;
+        }
+        return;
+    }
+    if (key == MENU_KEY_NEXT) {
+        frame->focus = (int8_t) (frame->focus < rows + 1 ? frame->focus + 1 : rows + 1);
+        return;
+    }
+    if (key == MENU_KEY_PREV) {
+        frame->focus = (int8_t) (frame->focus > -1 ? frame->focus - 1 : -1);
+        return;
+    }
+    if (frame->focus == 0) {
+        char why[128];
+        job->answer(step->action_answer, ACTIVITY_BY_BUTTON, why, sizeof(why));
+    }
+    else if (frame->focus > 0 && frame->focus < rows) {
+        frame->editing = true;
+    }
+    else if (frame->focus == rows + 1) {
+        steps_answer(job, step);
+    }
+    else {
+        steps_back(frame);          // the title, or Cancel
+    }
+}
+
+
 static void steps_key(frame_t *frame, const job_desc_t *job, menu_key_t key) {
     job_view_t view;
     job->view(&view);
     steps_step_seen(frame, &view);
     const job_step_t *step = view.step;
     if (key == MENU_KEY_BACK) {
-        if (step != NULL && step->kind == JOB_STEP_RESULT) {
+        if (frame->editing) {
+            frame->editing = false;         // a speed being set: Back ends its setting, the walk goes on
+        }
+        else if (step != NULL && (step->kind == JOB_STEP_RESULT || step->out_asks)) {
             steps_back(frame);
         }
         else {
             activity_request_stop(job->activity, ACTIVITY_BY_BUTTON);
         }
+        return;
+    }
+    if (step != NULL && step->kind == JOB_STEP_CONTROL) {
+        steps_control_key(frame, job, step, key);
         return;
     }
     if (step != NULL && step->kind == JOB_STEP_ADJUST) {
@@ -2210,6 +2311,9 @@ static void steps_key(frame_t *frame, const job_desc_t *job, menu_key_t key) {
     if (key == MENU_KEY_ENTER) {
         if (frame->softkey == 1 && label != NULL) {
             steps_answer(job, step);
+        }
+        else if (left && step != NULL && step->out_asks) {
+            steps_back(frame);
         }
         else if (left) {
             activity_request_stop(job->activity, ACTIVITY_BY_BUTTON);
@@ -2362,20 +2466,27 @@ static void inplace_refused(const char *why) {
 }
 
 
+// A setting's number moved a detent by its edit_step, within its limits, written live through the API's checks: NULL,
+// or why it was refused
+static const char *setting_detent(const char *path, const char *name, bool forward) {
+    const setting_field_t *field = settings_field(path, name);
+    char text[16];
+    if (field == NULL || !settings_read_text(path, name, text, sizeof(text))) {
+        return NULL;
+    }
+    float value = strtof(text, NULL) + (forward ? field->edit_step : -field->edit_step);
+    value = !isnan(field->min) && value < field->min ? field->min : value;
+    value = !isnan(field->max) && value > field->max ? field->max : value;
+    snprintf(text, sizeof(text), "%.*f", step_decimals(field->edit_step) + 1, (double) value);
+    return settings_write(path, name, text);
+}
+
+
 // The keys while a value is set in place: the turn changes it, a click stores it, Back puts it back
 static void inplace_key(frame_t *frame, const menu_row_t *row, menu_key_t key) {
     // A number: each detent written live through the API's checks, stored at the click
-    const setting_field_t *field = settings_field(row->path, row->name);
     if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
-        char text[16];
-        if (field == NULL || !settings_read_text(row->path, row->name, text, sizeof(text))) {
-            return;
-        }
-        float value = strtof(text, NULL) + (key == MENU_KEY_NEXT ? field->edit_step : -field->edit_step);
-        value = !isnan(field->min) && value < field->min ? field->min : value;
-        value = !isnan(field->max) && value > field->max ? field->max : value;
-        snprintf(text, sizeof(text), "%.*f", step_decimals(field->edit_step) + 1, (double) value);
-        const char *why = settings_write(row->path, row->name, text);
+        const char *why = setting_detent(row->path, row->name, key == MENU_KEY_NEXT);
         if (why != NULL) {
             frame->editing = false;
             inplace_refused(why);
@@ -2840,8 +2951,7 @@ static void screen_marks(menu_screen_t *screen) {
     screen->mark_station = strcmp(info.mode, "station") == 0 && info.address[0] != '\0';
     screen->mark_access_point = strcmp(info.mode, "access_point") == 0;
     activity_t job = activity_get();
-    bool job_remote = (job == ACTIVITY_CHARGE || job == ACTIVITY_CLEANUP || job == ACTIVITY_UPDATE ||
-                       job == ACTIVITY_CALIBRATION) &&
+    bool job_remote = activity_is_job(job) &&
                       (activity_job_by() == ACTIVITY_BY_API || activity_job_by() == ACTIVITY_BY_CONSOLE);
     screen->mark_remote = job_remote || http_server_wrote_within(MENU_REMOTE_MS);
     screen->mark_simulated = scale_simulation_is_on();
@@ -2963,6 +3073,10 @@ static void screen_setup(menu_screen_t *screen, const menu_page_t *page, const f
             setup_driver_line(other, sizeof(other), "Fine", SELECT_FINE_TRICKLER_MOTOR);
             setup_lines(screen, "Set up: Motors", line, other, "Continue on your phone.");
             break;
+        case STAGE_GATE:
+            // The walk, once started on the phone, shows its own screens here: a job's screen is over every page
+            setup_lines(screen, "Set up: Servo gate", "Is a servo gate fitted?", "Answer on your phone.", NULL);
+            break;
         case STAGE_READY:
             setup_lines(screen, "Set up: Ready", "Ready.", "Finish on your phone.", NULL);
             break;
@@ -3030,7 +3144,7 @@ static void screen_page(menu_screen_t *screen, const frame_t *frame) {
         if (row->value != NULL) {
             row->value(row, value, sizeof(value));
         }
-        bool opens = row->kind == ROW_PAGE || row->kind == ROW_CHOICE || row->kind == ROW_NUMBER;
+        bool opens = row->kind == ROW_PAGE || row->kind == ROW_CHOICE || row->kind == ROW_NUMBER || row->opens;
         screen->row_info[screen->row_count] = row->kind == ROW_INFO;
         screen->row_name[screen->row_count] = row->kind == ROW_CHOICE;
         screen_row(screen, row_label(row), value, opens);
@@ -3157,6 +3271,7 @@ static void screen_steps(menu_screen_t *screen, frame_t *frame, const job_desc_t
             // title's "<" says so
             screen->title_back = true;
             snprintf(screen->figure, sizeof(screen->figure), "%s", view.figure);
+            snprintf(screen->unit, sizeof(screen->unit), "%s", view.unit);
             if (job_steps_line(step, 0, view.text, line, sizeof(line))) {
                 snprintf(screen->context, MENU_TEXT, "%s", line);
             }
@@ -3164,6 +3279,29 @@ static void screen_steps(menu_screen_t *screen, frame_t *frame, const job_desc_t
             snprintf(screen->softkey_right, MENU_TEXT, "%s", step->key);
             screen->softkey_focus = 1;
             return;
+        case JOB_STEP_CONTROL: {
+            // Its action's row, its value the view's ("2 of 3" while it acts), then the settings' rows as a page
+            // shows them; the focus as the cleanup's: -1 the title, the rows, past them the softkeys. Its kind is the
+            // cleanup's too: a job's kind draws a figure, not rows
+            screen->kind = MENU_SCREEN_CONTROL;
+            screen->title_back = true;
+            screen_row(screen, step->action, view.text, false);
+            for (int idx = 0; step->fields != NULL && step->fields[idx] != NULL; idx += 1) {
+                const setting_field_t *field = settings_field(step->path, step->fields[idx]);
+                menu_row_t row = {.path = step->path, .name = step->fields[idx]};
+                char value[MENU_TEXT];
+                value_setting_step(&row, value, sizeof(value));
+                screen_row(screen, field == NULL ? step->fields[idx] :
+                                   (field->short_label != NULL ? field->short_label : field->label), value, false);
+            }
+            int rows = screen->row_count;
+            screen->focus = (int8_t) (frame->focus < 0 ? -1 : (frame->focus < rows ? frame->focus : rows));
+            screen->softkey_focus = (int8_t) (frame->focus == rows ? 0 : (frame->focus == rows + 1 ? 1 : -1));
+            screen->editing = frame->editing;
+            snprintf(screen->softkey_left, MENU_TEXT, "%s", step->out != NULL ? step->out : "");
+            snprintf(screen->softkey_right, MENU_TEXT, "%s", step->key != NULL ? step->key : "");
+            return;
+        }
         case JOB_STEP_RESULT: {
             screen->kind = MENU_SCREEN_NOTES;
             screen->title_back = true;

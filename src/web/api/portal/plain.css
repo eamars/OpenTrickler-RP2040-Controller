@@ -182,6 +182,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .stepper input { width: 100%; min-width: 0; min-height: var(--job-key); text-align: center; font-size: 1.6rem; font-weight: 700;
                  font-variant-numeric: tabular-nums; background: var(--well); border: 1px solid var(--edge);
                  border-radius: var(--r-control); }
+.stepper.slider input { background: none; border: 0; touch-action: none; }
 .key { height: var(--job-key); border-radius: var(--r-control); border: 1px solid var(--edge); background: var(--card);
        font-size: 1.8rem; line-height: 1; }
 .action { width: 100%; min-height: var(--job-key); border: 0; border-radius: var(--r-control); font-size: 1.15rem;
@@ -477,6 +478,7 @@ html:has(.sheet.wizard[open]) { overflow: hidden; }     /* the page under it nev
 .wizard .step-card .status::before { content: none; }
 .wizard .step-card .field-help, .wizard .step-card .step-lines { font-size: 1rem; }  /* read, not small print */
 .wizard .step-card .field.inline { text-align: left; }    /* a record's name and value, as in its card */
+.wizard .step-card .fields { text-align: left; }          /* a step's settings, as in their form (the walk's speeds) */
 .wizard .step-card .pair { margin-top: auto; padding: 12px 0 0; }
 .wizard .step-card .pair > button { min-height: var(--job-key); }  /* a lone Cancel as tall as a pair's keys */
 .wizard .step-card .figure-line { align-self: center; }   /* its own width, the unit beside it within the sheet */

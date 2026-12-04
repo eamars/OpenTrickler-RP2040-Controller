@@ -64,6 +64,12 @@ typedef struct {
     float edit_step;            // what a detent (or an arrow) moves a number by; 0: its step, else none offered
     const char *on_label;       // a boolean's value in words ("Reversed"); NULL: On
     const char *off_label;      // NULL: Off
+    // A NUMBER given and taken as held * shown_scale + shown_offset, to a tenth, its limits and steps in those units:
+    // the interface's alone, the struct keeping what it keeps (ADR-020, gate 4: a servo's end as its position, the
+    // record its share of the period). A value written as it reads changes nothing held. 0: as held
+    float shown_scale;
+    float shown_offset;
+    const char *short_unit;     // the unit where room is short, after a number ("%", "/s"); NULL: none
 } setting_field_t;
 
 // Where a field lies: SETTING_AT(eeprom_charge_mode_data_t, fine_stop_threshold)
@@ -203,6 +209,12 @@ const char *settings_store_by(const char *path, activity_by_t by);
 const char *settings_write_and_store_by(const char *path, const char *const names[], const char *const values[],
                                         size_t count, activity_by_t by);
 void settings_in_effect(const char *path);
+// A resource's struct as it is live, copied; and named fields put back from such a copy, live, byte for byte, as a
+// write by name otherwise is (ADR-020, gate 4: a job's way out puts back what it found, exactly, where a value as the
+// interface gives it may be rounded). False, or why, when it could not be done
+bool settings_copy(const char *path, void *out, size_t room);
+const char *settings_put_back_by(const char *path, const void *copy, const char *const names[], size_t count,
+                                 activity_by_t by);
 // A save's or a revert's usage for its own GET (ADR-008, gate 2), into out; false when the path is neither
 bool settings_action_usage(const char *path, char *out, size_t room, size_t *len);
 

@@ -22,6 +22,7 @@ typedef enum {
     EVENT_SOURCE_SETUP,         // the set-up's step (ADR-008, gate 4)
     EVENT_SOURCE_WIFI,          // the set-up's join, and its end (ADR-008, gate 4)
     EVENT_SOURCE_CALIBRATION,   // a part of the calibration (ADR-009 step 1): text names the part
+    EVENT_SOURCE_GATE_WALK,     // the servo gate set up by watching it (ADR-020, gate 4): text names the part
 } event_source_t;
 
 typedef enum {

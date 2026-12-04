@@ -80,8 +80,18 @@ function drawSwitch(part, forms) {
 
 // The gate moved now, beside its settings (features: 35 36 37): Open, Close, and how open it is, from the unit's own
 // reading of it, never a value the page assumed. Shown as how open (0 to 100 %), as a person reads a gate; the API's
-// ratio is how closed. Locked, and said why, while the gate is off in its settings
+// ratio is how closed. Locked, and said why, while the gate is off in its settings. Its set-up by watching (ADR-020,
+// gate 4) starts here: the walk, its steps in the job's sheet
 const GATE_STEP = 0.1;
+const GATE_WALK = "/api/v1/gate/walk";
+
+function gateWalkJob() {
+    return jobOf("gate_walk") || jobAt(GATE_WALK);
+}
+
+function followGateWalk(owner) {
+    followSteps(gateWalkJob(), {owner, page: "settings", ended: () => pageShown === "settings" && route()});
+}
 
 function drawGateControl() {
     const open = element("button", {class: "ghost", type: "button"}, "Open");
@@ -89,15 +99,16 @@ function drawGateControl() {
     const less = element("button", {class: "key", type: "button", "aria-label": "Less open"}, "−");
     const more = element("button", {class: "key", type: "button", "aria-label": "More open"}, "+");
     const shown = element("output", {class: "gate-open", "aria-live": "polite"}, "--");
+    const walk = element("button", {class: "ghost", type: "button"}, "Set up by watching");
     const line = element("p", {class: "field-help"});
     let ratio = null;
     const draw = (gate) => {
         const off = gate === null || gate.state === "disabled";
         ratio = off ? null : gate.ratio;
         shown.textContent = ratio === null ? "--" : `${Math.round((1 - ratio) * 100)} %`;
-        [open, close, less, more].forEach((button) => button.disabled = off);
+        [open, close, less, more, walk].forEach((button) => button.disabled = off);
         line.textContent = gate === null ? "Not read." :
-            (off ? "Off: turn on Fitted below to move it." :
+            (off ? "Off: turn on Fitted below to move it or set it up." :
              (gate.state === "held" ? "Held where it was left: it moves again when set." : "Moves it now; nothing is stored."));
     };
     const refresh = async () => {
@@ -117,7 +128,23 @@ function drawGateControl() {
                                  element("label", {}, "How open"),
                                  element("div", {class: "stepper"}, less, shown, more),
                                  element("div", {class: "pair"}, open, close),
-                                 line));
+                                 line),
+                         element("div", {class: "field"},
+                                 walk,
+                                 element("p", {class: "field-help"},
+                                         "Each shutter's ends and the speeds, set by watching the gate move.")));
+    walk.onclick = async () => {
+        const reply = await api("POST", `${GATE_WALK}/start`, {});
+        reply.ok ? followGateWalk(card) : refusal(reply, "Not started");
+    };
+    // A walk started at the unit or in another browser: its sheet here too
+    watchJob("gate_walk", "settings", card, async () => {
+        refresh();
+        const reply = await api("GET", GATE_WALK);
+        if (reply.ok && reply.data.state !== "idle") {
+            followGateWalk(card);
+        }
+    });
     card.refresh = refresh;
     refresh();
     return card;
@@ -136,18 +163,31 @@ function stopJobPoll(path) {
     delete jobPolls[path];
 }
 
-// The view on the page follows its job, polled at its period, taking the poll over from any drawn before it. A view
-// drawn before its page is shown (a page is read whole, then shown) takes it once shown; one never shown, never
-function followJob(path, box, period, refresh) {
-    const follow = () => {
-        const poll = jobPolls[path];
-        if (box.isConnected && (!poll || poll.owner !== box || poll.period !== period)) {
-            stopJobPoll(path);
-            jobPolls[path] = {timer: setInterval(refresh, period), owner: box, period};
-        }
-    };
-    box.isConnected ? follow() : setTimeout(follow, 0);
+// A job started elsewhere (at the unit, in another browser) is seen by the stream's state, the unit's job (ADR-020,
+// D4): a view of a job reads it again when its job starts or ends, never on a timer while the unit is idle. One a
+// view's kind on a page (by its activity and page), the latest drawn; a view not on the page reads nothing
+let unitActivity = null;
+const jobWatchers = new Map();
+
+function watchJob(activity, page, box, refresh) {
+    jobWatchers.set(`${activity} ${page}`, {activity, box, refresh});
+    if (unitActivity === activity) {
+        setTimeout(() => box.isConnected && refresh(), 0);     // its job ran before the view was drawn
+    }
 }
+
+onUnit("state", (state) => {
+    if (state.activity === unitActivity) {
+        return;
+    }
+    const was = unitActivity;
+    unitActivity = state.activity;
+    for (const watcher of jobWatchers.values()) {
+        if (watcher.box.isConnected && (watcher.activity === unitActivity || watcher.activity === was)) {
+            watcher.refresh();
+        }
+    }
+});
 
 function ownsJobPoll(path, box) {
     return Boolean(jobPolls[path]) && jobPolls[path].owner === box;
@@ -214,6 +254,10 @@ function liveInto(values) {
         }
         if (name === "bar") {
             at.style.width = value;
+        } else if (name === "slider") {
+            if (!at.dataset.held && at.value !== value) {
+                at.value = value;
+            }
         } else if (at.textContent !== value) {
             at.textContent = value;
         }
@@ -284,6 +328,67 @@ function holdToPour() {
     return key;
 }
 
+// An adjust with a range (the walk's ends): set at once by a slider, or a detent by − and +, as the knob turns it.
+// One move asked at a time: the slider's latest place goes when the last is answered, so a drag never queues up
+// requests on a unit with little memory. The slider follows the unit's figure, but not while a finger holds it
+function rangeSlider(job, step) {
+    const range = step.range;
+    const input = element("input", {type: "range", min: range.min, max: range.max, step: range.step,
+                                    value: step.figure || range.min, "data-live": "slider",
+                                    "aria-label": step.title});
+    const less = element("button", {class: "key", type: "button", "aria-label": "Less"}, "−");
+    const more = element("button", {class: "key", type: "button", "aria-label": "More"}, "+");
+    let asking = false;
+    let wanted = null;
+    const send = async () => {
+        if (asking || wanted === null) {
+            return;
+        }
+        asking = true;
+        const to = wanted;
+        wanted = null;
+        const reply = await api("POST", `${job.path}/move`, to);
+        asking = false;
+        if (!reply.ok) {
+            refusal(reply, "Not moved");
+            return;
+        }
+        send();
+    };
+    const ask = (body) => {
+        wanted = body;
+        send();
+    };
+    input.addEventListener("input", () => ask({to: Number(input.value)}));
+    for (const [name, held] of [["pointerdown", "yes"], ["pointerup", ""], ["pointercancel", ""]]) {
+        input.addEventListener(name, () => { input.dataset.held = held; });
+    }
+    less.onclick = () => ask({steps: -1});
+    more.onclick = () => ask({steps: 1});
+    return element("div", {class: "stepper slider"}, less, input, more);
+}
+
+// A control (the walk's speeds): its action with its value now, and its settings' fields, each written live as it is
+// changed, by the resource's own form controls; kept or put back by the step's keys
+function stepControl(step, act) {
+    const box = element("div", {class: "fields"});
+    const action = element("div", {class: "field"},
+                           jobButton(step.action.label, "ghost", () => act.answer(step.action.answer)),
+                           element("p", {class: "field-help", "data-live": "action"}));
+    box.append(action);
+    const path = step.settings.path;
+    Promise.all([resourceOf(path), api("GET", path)]).then(([resource, reply]) => {
+        if (resource === null || !reply.ok) {
+            box.append(element("p", {class: "hint"}, `Not read: ${reply.ok ? "no such settings" : refusalText(reply)}`));
+            return;
+        }
+        for (const field of resource.fields.filter((f) => step.settings.fields.includes(f.name))) {
+            box.append(fieldRow(path, field, reply.data[field.name], () => {}));
+        }
+    });
+    return box;
+}
+
 // An adjust's key by its job: the turn of the knob at the unit is held here (the calibration's fill)
 const STEP_ADJUST = {[CALIBRATION]: holdToPour};
 
@@ -311,13 +416,15 @@ function jobAt(path) {
 function stepCard(job, view, act) {
     const step = view.step;
     const card = element("div", {class: "step-card", "aria-live": "polite"});
-    card.append(element("div", {class: "status"}, element("span", {}, step.title)));
+    if (step.title !== job.title) {
+        card.append(element("div", {class: "status"}, element("span", {}, step.title)));      // the sheet's title says it
+    }
     const figured = step.kind === "wait" || step.kind === "adjust";
     if (figured && step.figure !== null) {
         card.append(element("div", {class: "figure-line"},
                             element("span", {class: step.unit === "%" ? "figure short" : "figure", "data-live": "figure"}),
                             element("span", {class: "unit"}, step.unit || "")));
-        if (step.unit === "%") {
+        if (step.unit === "%" && step.range === null) {
             card.append(element("div", {class: "bar"}, element("i", {"data-live": "bar"})));
         }
     }
@@ -331,8 +438,13 @@ function stepCard(job, view, act) {
     if (step.help) {
         card.append(element("p", {class: "field-help"}, step.help));
     }
-    if (step.kind === "adjust" && STEP_ADJUST[job.path]) {
+    if (step.kind === "adjust" && step.range !== null) {
+        card.append(rangeSlider(job, step));
+    } else if (step.kind === "adjust" && STEP_ADJUST[job.path]) {
         card.append(STEP_ADJUST[job.path]());
+    }
+    if (step.kind === "control") {
+        card.append(stepControl(step, act));
     }
     for (const row of step.rows) {
         card.append(row.bold ? element("h3", {class: "fields-title"}, row.label) : line(row.label, row.value));
@@ -342,14 +454,15 @@ function stepCard(job, view, act) {
     }
     const keys = [];
     if (step.out !== null) {
-        // A result's way out asks first, in the screen's words, and Esc does not take it: it is no way out there
-        keys.push(step.kind === "result" ?
-            jobButton(step.out, "ghost", async () => {
-                if (await confirmAction(step.discard, "", step.out, "Cancel", true)) {
-                    act.stop();
-                }
-            }) :
-            jobOut(step.out, step.out === "Stop" ? "action halt" : "ghost", act.stop));
+        // A way out that loses what was set asks first, in the screen's words: a result's, which Esc does not take
+        // (it is no way out there), and a step's that says so (the walk's), which Esc takes and so asks
+        const asked = async () => {
+            if (await confirmAction(step.discard, "", step.kind === "result" ? step.out : "Discard", "Cancel", true)) {
+                act.stop();
+            }
+        };
+        keys.push(step.kind === "result" ? jobButton(step.out, "ghost", asked) :
+            jobOut(step.out, step.out === "Stop" ? "action halt" : "ghost", step.discard ? asked : act.stop));
     }
     if (step.key !== null) {
         keys.push(jobButton(step.key, "action go", () => act.answer(step.answer)));
@@ -358,12 +471,17 @@ function stepCard(job, view, act) {
     return card;
 }
 
-// What changes within a step: its figure, the line under it, a share's bar
+// What changes within a step: its figure, the line under it, a share's bar, a range's slider, a control's action
 function stepLive(step) {
+    if (step.kind === "control") {
+        return {action: step.action.value || ""};
+    }
     if (step.kind !== "wait" && step.kind !== "adjust") {
         return {};
     }
-    return {figure: step.figure || "", line: step.lines[0] || "", bar: step.unit === "%" ? `${step.figure}%` : undefined};
+    return {figure: step.figure || "", line: step.lines[0] || "",
+            bar: step.unit === "%" && step.range === null ? `${step.figure}%` : undefined,
+            slider: step.range !== null ? step.figure || undefined : undefined};
 }
 
 /*
@@ -415,7 +533,7 @@ function followSteps(job, options = {}) {
         const sheet = jobSheet();
         const step = view.step;
         const words = JSON.stringify({...step, figure: null, lines: stepLive(step).line === undefined ? step.lines :
-                                      null, part: view.part, of: view.of});
+                                      null, action: step.action && step.action.label, part: view.part, of: view.of});
         if (sheet.dataset.job !== job.path || sheet.dataset.step !== words || !sheet.open) {
             showJobSheet(job.path, job.title, stepCard(job, view, act));
             sheet.dataset.step = words;
@@ -445,7 +563,6 @@ function line(label, value) {
 }
 
 function stopCalibrationPoll() {
-    stopJobPoll(CALIBRATION);
     stopJobPoll(`${CALIBRATION}/view`);
 }
 
@@ -520,14 +637,9 @@ function drawCalibration(options = {}) {
         if (cal.state !== "idle") {
             box.isConnected ? follow() : setTimeout(follow, 0);
         }
-        // The cards poll every 2 s, so a part started elsewhere is seen
-        followJob(CALIBRATION, box, 2000, refresh);
     };
     const refresh = async () => {
         if (pageShown !== page || (drawnKey !== null && !box.isConnected)) {
-            if (ownsJobPoll(CALIBRATION, box) || pageShown !== page) {
-                stopCalibrationPoll();
-            }
             return;
         }
         const reply = await api("GET", CALIBRATION);
@@ -541,6 +653,7 @@ function drawCalibration(options = {}) {
     };
     box.ready = refresh();      // its first read (true when it was read), which the page waits for: the cards are shown
                                 // with their records
+    watchJob("calibration", page, box, refresh);        // a part started elsewhere, seen by the stream (D4)
     return box;
 }
 

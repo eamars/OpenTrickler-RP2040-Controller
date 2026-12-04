@@ -8,7 +8,7 @@
 #include "rtos_port.h"
 #include "setup.h"
 
-static const char *const setup_step_names[] = {"code", "wifi", "scale", "motors", "ready", "done"};
+static const char *const setup_step_names[] = {"code", "wifi", "scale", "motors", "gate", "ready", "done"};
 
 // Read by the API's task and the menu's, written by the API's and the Wi-Fi's: in critical sections
 static setup_step_t setup_now = SETUP_STEP_CODE;

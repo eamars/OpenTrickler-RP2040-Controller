@@ -2576,6 +2576,27 @@ class Session:
         wait_event("calibration", "stopped", by="api", reason="stopped")
         wait_state("calibration", ("idle",))
 
+        # The gate set up by watching it (ADR-020, gate 4), where the build carries a gate. Fitted: the walk started
+        # and stopped at its first step, where the servos are only let go: no shutter moves (a real gate's ends may not
+        # be known; a move is the owner's word). Not fitted: its start refused. Each other action refused there
+        if unit.action("POST", "gate/walk/start") is not None:
+            if unit.read("settings/gate")["enable"]:
+                expect("POST", "gate/walk/start", {}, 202)
+                wait_event("gate_walk", "started", by="api", part="walk")
+                wait_state("gate/walk", ("running",))
+                expect("POST", "gate/walk/start", {}, 409, "busy")
+                expect("POST", "gate/walk/answer", {"answer": "keep"}, 409, "not_now")
+                expect("POST", "gate/walk/move", {"steps": 1}, 409, "not_now")
+                expect("PATCH", "gate", {"ratio": 0.5}, 409, "busy")
+                expect("POST", "gate/walk/stop", {}, 202)
+                wait_event("gate_walk", "stopped", by="api", reason="stopped")
+                wait_state("gate/walk", ("idle",))
+            else:
+                expect("POST", "gate/walk/start", {}, 409, "gate_disabled")
+                expect("POST", "gate/walk/answer", {"answer": "continue"}, 409, "not_running")
+                expect("POST", "gate/walk/move", {"to": 50}, 409, "not_now")
+                expect("POST", "gate/walk/stop", {}, 200)
+
         # The update (ADR-004): the job's shape, nothing installed (rc_run.py update installs an image)
         expect("POST", "update/install", {}, 409, "not_ready")
         expect("POST", "update/stop", {}, 200)

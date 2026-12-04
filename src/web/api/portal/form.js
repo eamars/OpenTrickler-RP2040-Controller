@@ -81,7 +81,8 @@ function control(id, field, value, write) {
             const text = input.value.trim();
             write(text === "" && field.nullable ? null : Number(text));
         };
-        return element("div", {class: "number"}, input, unitOf(field) ? element("span", {class: "unit-of"}, unitOf(field)) : null);
+        const unit = field.short_unit || unitOf(field);
+        return element("div", {class: "number"}, input, unit ? element("span", {class: "unit-of"}, unit) : null);
     }
     // A text setting is a name or an address taken as typed (a network, the update's source): a phone neither
     // capitalises nor corrects it
@@ -120,6 +121,36 @@ function limitsOf(field) {
     }
     const said = parts.join("; ");
     return said.charAt(0).toUpperCase() + said.slice(1);     // a sentence of its own after the field's line
+}
+
+// One field of a resource, written live as it is changed: its label, its control, its help and limits, and the unit's
+// refusal under it. written(values) with the resource as the write's reply gives it. The settings' form draws each of
+// its fields so, and a job's step its settings (the walk's speeds)
+function fieldRow(path, field, value, written) {
+    let row = null;
+    const error = element("p", {class: "field-error", hidden: true});
+    const write = async (to) => {
+        const reply = await api("PATCH", path, {[field.name]: to});
+        if (!reply.ok) {
+            error.textContent = refusalText(reply);
+            error.hidden = false;
+            row.replaceWith(redraw(value));
+            return;
+        }
+        value = reply.data[field.name];
+        error.hidden = true;
+        written(reply.data);
+        row.replaceWith(redraw(value));
+    };
+    const redraw = (shown) => {
+        row = element("div", {class: field.type === "boolean" ? "field inline" : "field"},
+                      element("label", {for: fieldId(path, field)}, field.label),
+                      control(fieldId(path, field), field, shown, write),
+                      element("p", {class: "field-help"}, [field.about, limitsOf(field)].filter(Boolean).join(". ")),
+                      error);
+        return row;
+    };
+    return redraw(value);
 }
 
 // The form for one resource at one path: its groups and fields, live, and its store bar. `hooks.changed(values, path)` after
@@ -171,32 +202,11 @@ async function drawForm(path, values, hooks) {
         const set = element("div", {class: "fields", role: "group", "aria-labelledby": titleId},
                             name ? element("h3", {class: "fields-title", id: titleId}, name) : null);
         for (const field of fields) {
-            let row = null;
-            const error = element("p", {class: "field-error", hidden: true});
-            const write = async (value) => {
-                const reply = await api("PATCH", path, {[field.name]: value});
-                if (!reply.ok) {
-                    error.textContent = refusalText(reply);
-                    error.hidden = false;
-                    row.replaceWith(redraw(values[field.name]));
-                    return;
-                }
-                Object.assign(values, reply.data);
-                error.hidden = true;
+            set.append(fieldRow(path, field, values[field.name], (written) => {
+                Object.assign(values, written);
                 storeBar.hidden = values.saved !== false;
                 hooks.changed(values, path);
-                row.replaceWith(redraw(values[field.name]));
-            };
-            const redraw = (value) => {
-                const fresh = element("div", {class: field.type === "boolean" ? "field inline" : "field"},
-                                      element("label", {for: fieldId(path, field)}, field.label),
-                                      control(fieldId(path, field), field, value, write),
-                                      element("p", {class: "field-help"}, [field.about, limitsOf(field)].filter(Boolean).join(". ")),
-                                      error);
-                row = fresh;
-                return fresh;
-            };
-            set.append(redraw(values[field.name]));
+            }));
         }
         form.append(set);
     }

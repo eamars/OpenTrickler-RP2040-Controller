@@ -29,6 +29,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools" / "remote_control"))
 import unit_api  # noqa: E402  (the client's folder, put on the path just above)
 from calibration_mock import PATH as CALIBRATION, STEPS as CALIBRATION_STEPS, CalibrationMock  # noqa: E402  (beside this file; ADR-009's mock)
+from gate_walk_mock import PATH as GATE_WALK, STEPS as GATE_WALK_STEPS, GateWalkMock, position_interface  # noqa: E402  (ADR-020's)
 
 DATA = Path(__file__).resolve().with_name("web_test_data.json")
 STAND_IN_PIN = "1234"               # the web's PIN while settings/wifi's pin_required is on (ADR-016, gate 3)
@@ -89,7 +90,8 @@ WRONG_KEY = "wrongkey"              # the password the stand-in's networks refus
 NO_ANSWER = "noanswer1"             # a network that does not answer: the join times out (shorter here than 30 s)
 LOSE_PHONE = "losephone"            # the phone loses the hotspot as the join moves its channel: silent for LOST_MS
 LOST_MS = 12000
-SETUP_STEPS = ["code", "wifi", "scale", "motors", "ready", "done"]
+GATE_WALK_SETTINGS = "/api/v1/settings/gate"
+SETUP_STEPS = ["code", "wifi", "scale", "motors", "gate", "ready", "done"]
 JOINED_ADDRESS = "192.168.1.57"
 SETUP_PATHS = {"/api/v1/wifi/scan", "/api/v1/wifi/join", "/api/v1/setup/done"}
 SETUP = "/api/v1/setup"             # the set-up's step, kept by the unit (gate 4's design: proposed here)
@@ -138,6 +140,7 @@ class StandIn:
             hotspot: start as a unit never set up, on its own hotspot, as after a factory reset.
             drift: what the scale reads in place of zero at each charge's start, until it is zeroed; 0, none.
         """
+        position_interface(replies)     # the gate's ends as positions, in a recording made before ADR-020's gate 4
         self.replies = replies
         self.schema = replies["/api/v1/schema"]
         # What the EEPROM holds, by path: a save copies the live values here, a revert copies them back
@@ -172,7 +175,14 @@ class StandIn:
             {"activity": "purge", "title": "Purge", "word": "Purging", "path": "/api/v1/purge", "steps": False},
             {"activity": "update", "title": "Update", "word": "Updating", "path": "/api/v1/update", "steps": False},
             {"activity": "calibration", "title": CALIBRATION_STEPS["title"], "word": CALIBRATION_STEPS["word"],
-             "path": CALIBRATION_STEPS["path"], "steps": True}])
+             "path": CALIBRATION_STEPS["path"], "steps": True},
+            {"activity": "gate_walk", "title": GATE_WALK_STEPS["title"], "word": GATE_WALK_STEPS["word"],
+             "path": GATE_WALK_STEPS["path"], "steps": True}])
+        # ADR-020's walk, from the firmware's tables
+        self.gate_walk = GateWalkMock(self.now_ms, lambda: self.replies[GATE_WALK_SETTINGS],
+                                      lambda values: self.write_resource(GATE_WALK_SETTINGS, values),
+                                      lambda: self.write("POST", "/api/v1/settings/gate/save", {}),
+                                      lambda: self.replies["/api/v1/system"]["activity"] != "none")
         # The load chosen lies in the eight's block, beside them: stored and put back with them
         self.chosen = replies["/api/v1/charge"]["charge_profile"]
         self.stored_chosen = self.chosen
@@ -364,6 +374,8 @@ class StandIn:
             return 200, self.setup_reply()
         if path.startswith(CALIBRATION):
             return self.calibration.get(path)
+        if path.startswith(GATE_WALK):
+            return self.gate_walk.get(path)
         if path == LOADS:
             return 200, self.loads()
         if path not in self.replies:
@@ -627,11 +639,19 @@ class StandIn:
             elif system["activity"] == "calibration":
                 system["activity"] = "none"
             return status, reply
+        if path.startswith(GATE_WALK):
+            status, reply = self.gate_walk.write(method, path, body)
+            system = self.replies["/api/v1/system"]
+            if self.gate_walk.job is not None:
+                system["activity"] = "gate_walk"
+            elif system["activity"] == "gate_walk":
+                system["activity"] = "none"
+            return status, reply
         if method == "POST" and path in SETUP_PATHS:
             return self.setup_act(path, body)
         if method == "PATCH" and path == SETUP:
-            if body.get("step") not in SETUP_STEPS[1:5]:
-                return 400, error("not_a_choice", "step: wifi, scale, motors or ready")
+            if body.get("step") not in SETUP_STEPS[1:-1]:
+                return 400, error("not_a_choice", "step: wifi, scale, motors, gate or ready")
             self.setup_step = body["step"]
             self.setup_network = body.get("network") if body["step"] == "wifi" else None
             return 200, self.setup_reply()
