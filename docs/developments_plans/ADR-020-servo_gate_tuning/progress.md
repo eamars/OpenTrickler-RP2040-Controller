@@ -181,3 +181,7 @@ On `adr020_gate4`, after gate 5. D3's design drafted and approved ("Build it who
 ## Closed, 2026-12-04
 
 At the owner's word ("Test together with the ADR-020. I need you to assume the code is good, and make sure the code base is production ready. I could raise minor issues tonight but it should not game breaking changes"). Every gate built and proven at the bench with no servo moved; D3's tables measured and dropped (gate 6). The test of a real gate is the owner's, at the PR's review, on the ESP32 with an image of this branch merged locally with ADR-022's (`sign_off.md`; ADR-022's own rows after it). A finding there is fixed in this PR.
+
+## The owner's test of a real gate, 2026-12-04
+
+On the ESP32 in the Pico 2 W's controller, with the gate fitted. Which image it ran was not said: the sheet was written for `2.0.1-65`, and the release review's `2.0.1-73` (#163, which changed how the walk takes a Save or a Swap given twice, or with a stop) was on the unit the same day. The owner signed it off: "I have tested the servo gate calibration function and I'm happy with the change." No finding was reported, so nothing was changed. Row 12 of `sign_off.md`, Claude's `charge_cycle` with the gate, was not run.

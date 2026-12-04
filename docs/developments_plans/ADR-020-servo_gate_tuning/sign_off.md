@@ -2,6 +2,8 @@
 
 For the ESP32-S3-Pico in the Pico 2 W's controller, which has the gate fitted (2026-12-04). It runs `2.0.1-65` (`7301d73c`): this ADR's branch merged locally with ADR-022's (the precharge's wait), the two PRs' code together, flashed and checked that afternoon with the gate off. After row 12, ADR-022's own rows: `docs/developments_plans/ADR-022-precharge_delay/sign_off.md`. Each line is one thing to see, and what passes. Whatever goes wrong, Back (or Cancel, or Stop) lets both servos go at once.
 
+**Result, 2026-12-04:** signed off by the owner ("I have tested the servo gate calibration function and I'm happy with the change"), no finding. Row 12 not run ([progress](progress.md)).
+
 ## Before it starts: what the unit will do with the ends it has
 
 That controller stores the default ends: shutter 0 closed 63.6 %, open 27.3 %; shutter 1 the other way round. Both middles are **45.5 %** of the servo's travel (a 1.40 ms pulse). So:
