@@ -1,7 +1,7 @@
 # Releases
 
 Each release has its notes here, written before its tag:
-- `<tag>.md`: the release page's text. Its first line is its title here; the page has its own, "OpenTrickler `<tag>`";
+- `<tag>.md`: the release page's text. Its first line is its title here; the page has its own, "OpenTrickler Controller `<tag>`", so it is not taken for a release of the OpenTrickler hardware (the owner, 2026-12-04);
 - `<tag>_note.txt`: the short note the offer shows when it offers the update (the manifest's `note`), up to 1023 bytes.
 
 A tag is `vX.Y.Z`. The firmware built at it reports `X.Y.Z`, and a build N commits after it `X.Y.Z-N` (`scripts/gen_version.py`). The process is the Open Weapon Mount Computer's, so both are released the same way (ADR-004, gate 3).
