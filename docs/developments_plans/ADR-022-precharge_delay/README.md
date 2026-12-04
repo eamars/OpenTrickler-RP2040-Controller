@@ -1,6 +1,6 @@
 # ADR-022: the wait before the precharge, set by the person
 
-Status: **Approved** 2026-12-04, not started (the owner: "Approve, 0–2,000 ms"). Written 2026-12-04 at the owner's ask, from [issue #45 of eamars/OpenTrickler](https://github.com/eamars/OpenTrickler/issues/45) (opened 2026-12-03 in the hardware's repository, meant for this one). Read in the code at `3e2c2283` (main) and in the tags.
+Status: **Open** 2026-12-04, its one gate built and proven on the Pico W ([progress](progress.md)), at the owner's word before the v2.0 formal release's review ("Yes, build ADR-022"), while ADR-020 was still open. Left: the real gate's check, after ADR-020 is merged (its walk sets up the bench's only gate), or the owner's waiver; then it closes. Approved 2026-12-04 (the owner: "Approve, 0–2,000 ms"). Written 2026-12-04 at the owner's ask, from [issue #45 of eamars/OpenTrickler](https://github.com/eamars/OpenTrickler/issues/45) (opened 2026-12-03 in the hardware's repository, meant for this one). Read in the code at `3e2c2283` (main) and in the tags.
 
 ## What we want
 
@@ -39,7 +39,7 @@ A small change to the charge, asked by a user after the v2.0 beta. It touches th
 
 **The charge task waits through it:** the precharge's `about` already says the RST button is not read while it runs. The wait is the same.
 
-## What we do (proposed)
+## What we do
 
 **One gate:**
 - **A setting, `precharge_delay_ms`**, in the charge's Precharge group, beside its time and speed: "Precharge delay", the wait after the gate's close before the precharge starts, so the servo reaches its end; the RST button is not read meanwhile. An integer in ms, **0 to 2,000, 500 by default**.

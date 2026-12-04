@@ -57,6 +57,10 @@ typedef struct {
     // the starved stop. Appended at the end, past the struct's old tail padding (auto_tune's three bytes): a record
     // stored before it is 76 bytes, found at that size, and this field takes its default
     bool forecast __attribute__((aligned(4)));
+    // The wait after the gate's close before the precharge (ADR-022), in ms. Appended at the end, at 80, past the tail
+    // padding: a record stored before it is 80 bytes, found at that size, and this field takes its default, 500 ms,
+    // the fixed wait every version before it made
+    uint32_t precharge_delay_ms;
 } eeprom_charge_mode_data_t;
 
 typedef struct {

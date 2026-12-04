@@ -1616,6 +1616,20 @@
       "about": "At a throw's end, with the gate closed, the coarse trickler runs a while so powder waits behind the gate for the next; only with the servo gate enabled"
      },
      {
+      "name": "precharge_delay_ms",
+      "label": "Precharge delay",
+      "group": "Precharge",
+      "type": "integer",
+      "unit": "ms",
+      "min": 0,
+      "max": 2000,
+      "step": 1,
+      "access": "read_write",
+      "applies": "now",
+      "refused_while": "in_throw",
+      "about": "The wait after the gate closes before the precharge starts, so the servo reaches its end first: longer for a slow servo or a heavy gate; the RST button is not read meanwhile"
+     },
+     {
       "name": "precharge_time_ms",
       "label": "Precharge time",
       "group": "Precharge",
@@ -3313,6 +3327,7 @@
     "coarse_stop_backoff_turns": 0.25,
     "coarse_stop_backoff_speed_rps": 1,
     "precharge_enable": false,
+    "precharge_delay_ms": 500,
     "precharge_time_ms": 1000,
     "precharge_speed_rps": 2,
     "colour_good": "#00ff00",
@@ -3844,6 +3859,7 @@
   "coarse_stop_backoff_turns": 0.25,
   "coarse_stop_backoff_speed_rps": 1,
   "precharge_enable": false,
+  "precharge_delay_ms": 500,
   "precharge_time_ms": 1000,
   "precharge_speed_rps": 2,
   "colour_good": "#00ff00",
