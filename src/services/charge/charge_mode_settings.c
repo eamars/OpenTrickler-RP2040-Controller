@@ -68,6 +68,12 @@ static const setting_field_t charge_fields[] = {
      .about = "At a throw's end, with the gate closed, the coarse trickler runs a while so powder waits behind the "
               "gate for the next; only with the servo gate enabled",
      .type = SETTING_BOOLEAN, CHARGE_FIELD(precharge_enable), .applies = "now"},
+    // ADR-022, from issue #45 of eamars/OpenTrickler
+    {.name = "precharge_delay_ms", .label = "Precharge delay", .group = "Precharge",
+     .about = "The wait after the gate closes before the precharge starts, so the servo reaches its end first: longer "
+              "for a slow servo or a heavy gate; the RST button is not read meanwhile",
+     .type = SETTING_INTEGER, CHARGE_FIELD(precharge_delay_ms), .unit = "ms", .min = 0.0f, .max = 2000.0f,
+     .applies = "now"},
     {.name = "precharge_time_ms", .label = "Precharge time", .group = "Precharge",
      .about = "How long the precharge runs; the RST button is not read meanwhile",
      .type = SETTING_INTEGER, CHARGE_FIELD(precharge_time_ms), .unit = "ms", .min = 0.0f, .max = 5000.0f,

@@ -1,6 +1,6 @@
 # ADR-022: the wait before the precharge, set by the person
 
-Status: **Approved** 2026-12-04, not started (the owner: "Approve, 0–2,000 ms"). Written 2026-12-04 at the owner's ask, from [issue #45 of eamars/OpenTrickler](https://github.com/eamars/OpenTrickler/issues/45) (opened 2026-12-03 in the hardware's repository, meant for this one). Read in the code at `3e2c2283` (main) and in the tags.
+Status: **Built** 2026-12-04, its one gate proven on the Pico W ([progress](progress.md)); built at the owner's word before the v2.0 formal release's review ("Yes, build ADR-022"), while ADR-020 was still open. Closed at the owner's word the same day ("Test together with the ADR-020. I need you to assume the code is good"): the real gate's check is the owner's, with ADR-020's, on the ESP32 at the PRs' review ([sign_off.md](sign_off.md)); what it finds is fixed in this ADR's PR. Approved 2026-12-04 (the owner: "Approve, 0–2,000 ms").
 
 ## What we want
 
@@ -39,7 +39,7 @@ A small change to the charge, asked by a user after the v2.0 beta. It touches th
 
 **The charge task waits through it:** the precharge's `about` already says the RST button is not read while it runs. The wait is the same.
 
-## What we do (proposed)
+## What we do
 
 **One gate:**
 - **A setting, `precharge_delay_ms`**, in the charge's Precharge group, beside its time and speed: "Precharge delay", the wait after the gate's close before the precharge starts, so the servo reaches its end; the RST button is not read meanwhile. An integer in ms, **0 to 2,000, 500 by default**.
@@ -53,7 +53,7 @@ A small change to the charge, asked by a user after the v2.0 beta. It touches th
 
 - **On the bench's Pico W** (one unit is enough: the application layer), with the simulated scale and the gate and precharge turned on live, never stored (no gate is fitted; the servo pins drive nothing): `charge_cycle`'s throw at the default, then at 0, 1,200 and 2,000 ms written live, each throw's `Charge: precharge after` within a tick or two of the setting; 2,001 refused by the settings' limits; the settings put back by their reverts. Then `menu_tour --compare`, `settings_roundtrip` and `api_check` pass.
 - **A unit updated keeps 500:** the PC's `host_test.py` loads a v2.0.1 and a v1.21 charge record and finds 500 ms, the rest as stored.
-- **The real gate, the owner's at the bench:** on the ESP32's controller, its gate set up by ADR-020, powder in the hopper, the precharge on: with the delay at 0 the throw's record (ADR-016, `GET /api/v1/charge/throws`) shows the fall grown by the powder that got past the closing gate; at the default or longer, it does not. Or waived by the owner, with the issue's author asked to try the release.
+- **The real gate, the owner's at the bench** (its rows: [sign_off.md](sign_off.md)): on the ESP32's controller, its gate set up by ADR-020, powder in the hopper, the precharge on: with the delay at 0 the throw's record (ADR-016, `GET /api/v1/charge/throws`) shows the fall grown by the powder that got past the closing gate; at the default or longer, it does not. Or waived by the owner, with the issue's author asked to try the release.
 
 ## Settled with the owner
 
