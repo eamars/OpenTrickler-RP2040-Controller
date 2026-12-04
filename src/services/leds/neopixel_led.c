@@ -49,6 +49,17 @@
 #define NEOPIXEL_FULL 255u
 #define NEOPIXEL_DIM_STEP(fade_ms) ((NEOPIXEL_FULL * NEOPIXEL_DIM_LOOK_MS + (fade_ms) - 1u) / (fade_ms))
 #define NEOPIXEL_DIM_DEFAULT_MINUTES 5u     // the owner, 2026-12-03
+// A change of colour fades over this long, by the clock, its colours mixed as the eye sees them, as the brightness is
+// (ADR-023; the owner, 2026-12-04: "Approve, 300 ms")
+#define NEOPIXEL_COLOUR_FADE_MS 300u
+
+// The 12864's strip's three lights, each a colour (PWM3's chain shows LED 1's), and a colour's four channels: the
+// bytes of its _raw_colour
+#define NEOPIXEL_LIGHTS 3u
+#define NEOPIXEL_BACKLIGHT 0u
+#define NEOPIXEL_LED1 1u
+#define NEOPIXEL_LED2 2u
+#define NEOPIXEL_CHANNELS 4u
 
 
 // Global configuration for neopixel LED instance
@@ -66,11 +77,16 @@ const eeprom_neopixel_led_metadata_t default_neopixel_led_metadata = {
     .dim_after_minutes = NEOPIXEL_DIM_DEFAULT_MINUTES,
 };
 
-// The colours last asked for, and the brightness they are shown at (ADR-019, gate 2): a brightness over whatever
-// colours are current, so lighting again shows what they are now. Both under the mutex
-static rgbw_u32_t neopixel_backlight_now;
-static rgbw_u32_t neopixel_led1_now;
-static rgbw_u32_t neopixel_led2_now;
+// The colours last asked for, those shown on their way there (ADR-023), and the brightness they are shown at (ADR-019,
+// gate 2): a brightness over whatever colours are shown, so lighting again shows what they are now. A fade runs from
+// the levels shown when it was asked to the levels asked. All under the mutex
+static rgbw_u32_t neopixel_asked[NEOPIXEL_LIGHTS];
+static rgbw_u32_t neopixel_shown[NEOPIXEL_LIGHTS];
+static uint8_t neopixel_fade_from[NEOPIXEL_LIGHTS][NEOPIXEL_CHANNELS];
+static uint8_t neopixel_fade_to[NEOPIXEL_LIGHTS][NEOPIXEL_CHANNELS];
+static TickType_t neopixel_fade_start;
+static volatile bool neopixel_fading;   // read by the timer's look before it takes the mutex too
+static bool neopixel_fades;             // the timer runs; without it a change is painted at once
 static uint32_t neopixel_brightness = NEOPIXEL_FULL;
 // The console's hold, to watch the fade (ADR-019, gate 2), never stored: dimmed, lit, or as the unit's state says
 static volatile neopixel_led_hold_t neopixel_hold = NEOPIXEL_LED_FOLLOW;
@@ -125,11 +141,61 @@ static rgbw_u32_t neopixel_dimmed(rgbw_u32_t colour) {
 }
 
 
-// The colours now at the brightness now, onto both strips: the mutex held
+// A value sent to an LED as the level the eye sees, 0 to 255: the square root of it of NEOPIXEL_FULL, rounded
+static uint8_t neopixel_level(uint8_t value) {
+    uint32_t square = (uint32_t) value * NEOPIXEL_FULL;
+    uint32_t level = 0u;
+    for (uint32_t bit = 128u; bit != 0u; bit >>= 1) {
+        uint32_t trial = level | bit;
+        if (trial * trial <= square) {
+            level = trial;
+        }
+    }
+    if (level < NEOPIXEL_FULL && square - level * level > (level + 1u) * (level + 1u) - square) {
+        level += 1u;
+    }
+    return (uint8_t) level;
+}
+
+
+// A level as the value sent to the LED: its square, of NEOPIXEL_FULL, rounded
+static uint8_t neopixel_value(uint32_t level) {
+    return (uint8_t) ((level * level + NEOPIXEL_FULL / 2u) / NEOPIXEL_FULL);
+}
+
+
+static uint8_t neopixel_channel(rgbw_u32_t colour, uint32_t channel) {
+    return (uint8_t) (colour._raw_colour >> (8u * channel));
+}
+
+
+// The colours shown where the fade is now, by the time since it was asked; at its end the colours asked, exactly: the
+// mutex held
+static void neopixel_fade_step(void) {
+    uint32_t elapsed_ms = (uint32_t) (xTaskGetTickCount() - neopixel_fade_start) * portTICK_PERIOD_MS;
+    if (elapsed_ms >= NEOPIXEL_COLOUR_FADE_MS) {
+        memcpy(neopixel_shown, neopixel_asked, sizeof(neopixel_shown));
+        neopixel_fading = false;
+        return;
+    }
+    for (uint32_t light = 0u; light < NEOPIXEL_LIGHTS; light += 1u) {
+        uint32_t raw = 0u;
+        for (uint32_t channel = 0u; channel < NEOPIXEL_CHANNELS; channel += 1u) {
+            int32_t from = neopixel_fade_from[light][channel];
+            int32_t to = neopixel_fade_to[light][channel];
+            int32_t level = from + (to - from) * (int32_t) elapsed_ms / (int32_t) NEOPIXEL_COLOUR_FADE_MS;
+            raw |= (uint32_t) neopixel_value((uint32_t) level) << (8u * channel);
+        }
+        neopixel_shown[light]._raw_colour = raw;
+    }
+}
+
+
+// The colours shown at the brightness now, onto both strips: the mutex held
 static void neopixel_paint(void) {
-    rgbw_u32_t led1_colour = neopixel_dimmed(neopixel_led1_now);
-    rgbw_u32_t led2_colour = neopixel_dimmed(neopixel_led2_now);
-    rgbw_u32_t mini12864_backlight_colour = neopixel_dimmed(neopixel_backlight_now);
+    rgbw_u32_t led1_colour = neopixel_dimmed(neopixel_shown[NEOPIXEL_LED1]);
+    rgbw_u32_t led2_colour = neopixel_dimmed(neopixel_shown[NEOPIXEL_LED2]);
+    rgbw_u32_t mini12864_backlight_colour = neopixel_dimmed(neopixel_shown[NEOPIXEL_BACKLIGHT]);
 
     /* Important: do not change the order of LED update operations. 
        Neopixel LEDs on the same string are updated in the order they are sent. The update order has to be: 
@@ -161,10 +227,33 @@ void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t l
     if (xSemaphoreTake(neopixel_led_config.mutex, ticks_to_wait) != pdTRUE) {
         return;  // unable to take mutex, return immediately
     }
-    neopixel_backlight_now = mini12864_backlight_colour;
-    neopixel_led1_now = led1_colour;
-    neopixel_led2_now = led2_colour;
-    neopixel_paint();
+    rgbw_u32_t asked[NEOPIXEL_LIGHTS];
+    asked[NEOPIXEL_BACKLIGHT] = mini12864_backlight_colour;
+    asked[NEOPIXEL_LED1] = led1_colour;
+    asked[NEOPIXEL_LED2] = led2_colour;
+    if (memcmp(asked, neopixel_asked, sizeof(asked)) == 0) {
+        // The same colours: painted again, as the PWM3 chain's count or order may have changed, unless a fade paints
+        if (!neopixel_fading) {
+            neopixel_paint();
+        }
+    }
+    else if (neopixel_fades) {
+        // A fade from the colours shown, mid-fade too, to those asked: the timer's looks paint it (ADR-023)
+        memcpy(neopixel_asked, asked, sizeof(neopixel_asked));
+        for (uint32_t light = 0u; light < NEOPIXEL_LIGHTS; light += 1u) {
+            for (uint32_t channel = 0u; channel < NEOPIXEL_CHANNELS; channel += 1u) {
+                neopixel_fade_from[light][channel] = neopixel_level(neopixel_channel(neopixel_shown[light], channel));
+                neopixel_fade_to[light][channel] = neopixel_level(neopixel_channel(asked[light], channel));
+            }
+        }
+        neopixel_fade_start = xTaskGetTickCount();
+        neopixel_fading = true;
+    }
+    else {
+        memcpy(neopixel_asked, asked, sizeof(neopixel_asked));
+        memcpy(neopixel_shown, asked, sizeof(neopixel_shown));
+        neopixel_paint();
+    }
 
     // Release resource
     xSemaphoreGive(neopixel_led_config.mutex);
@@ -172,15 +261,16 @@ void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t l
 
 
 /*
-    The lights at idle (ADR-019, gate 2), from the timer's task: faded out a step at a time while the unit is idle, in
-    again faster when it is not. A mutex held elsewhere is waited for by no one: the next look tries again
+    The lights, from the timer's task: at idle faded out a step at a time, in again faster when the unit is not idle
+    (ADR-019, gate 2); a change of colour faded (ADR-023). A mutex held elsewhere is waited for by no one: the next look
+    tries again
 */
-static void neopixel_dim_look(TimerHandle_t timer) {
+static void neopixel_look(TimerHandle_t timer) {
     (void) timer;
     bool dim = neopixel_hold == NEOPIXEL_LED_FOLLOW ? activity_unit() == ACTIVITY_UNIT_IDLE
                                                     : neopixel_hold == NEOPIXEL_LED_DIMMED;
     uint32_t want = dim ? 0u : NEOPIXEL_FULL;
-    if (want == neopixel_brightness) {
+    if (want == neopixel_brightness && !neopixel_fading) {
         return;
     }
     if (xSemaphoreTake(neopixel_led_config.mutex, 0) != pdTRUE) {
@@ -190,9 +280,12 @@ static void neopixel_dim_look(TimerHandle_t timer) {
         uint32_t step = NEOPIXEL_DIM_STEP(NEOPIXEL_DIM_FADE_IN_MS);
         neopixel_brightness = want - neopixel_brightness > step ? neopixel_brightness + step : want;
     }
-    else {
+    else if (want < neopixel_brightness) {
         uint32_t step = NEOPIXEL_DIM_STEP(NEOPIXEL_DIM_FADE_OUT_MS);
         neopixel_brightness = neopixel_brightness > step ? neopixel_brightness - step : 0u;
+    }
+    if (neopixel_fading) {
+        neopixel_fade_step();
     }
     neopixel_paint();
     xSemaphoreGive(neopixel_led_config.mutex);
@@ -308,9 +401,10 @@ bool neopixel_led_init(void) {
 
     // Set default colour
     const neopixel_led_colours_t *colours = &neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours;
-    neopixel_backlight_now = colours->mini12864_backlight_colour;
-    neopixel_led1_now = colours->led1_colour;
-    neopixel_led2_now = colours->led2_colour;
+    neopixel_asked[NEOPIXEL_BACKLIGHT] = colours->mini12864_backlight_colour;
+    neopixel_asked[NEOPIXEL_LED1] = colours->led1_colour;
+    neopixel_asked[NEOPIXEL_LED2] = colours->led2_colour;
+    memcpy(neopixel_shown, neopixel_asked, sizeof(neopixel_shown));
     _neopixel_led_set_colour(
         urgbw_u32(neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours.led1_colour, NEOPIXEL_COLOUR_ORDER_GRB),
         urgbw_u32(neopixel_led_config.eeprom_neopixel_led_metadata.default_led_colours.led2_colour, NEOPIXEL_COLOUR_ORDER_GRB),
@@ -334,11 +428,15 @@ bool neopixel_led_init(void) {
 
     settings_register(&led_settings);
 
-    // Dimmed at idle (ADR-019, gate 2): the attended time handed over, and the lights looked at from the timer's task
+    // Dimmed at idle (ADR-019, gate 2) and their colours faded (ADR-023): the attended time handed over, and the lights
+    // looked at from the timer's task
     neopixel_dim_hand_over();
-    TimerHandle_t dim = xTimerCreate("LED dim", pdMS_TO_TICKS(NEOPIXEL_DIM_LOOK_MS), pdTRUE, NULL, neopixel_dim_look);
-    if (dim == NULL || xTimerStart(dim, 0) != pdPASS) {
-        printf("LEDs: no timer to dim them at idle; they stay lit\n");
+    TimerHandle_t look = xTimerCreate("LEDs", pdMS_TO_TICKS(NEOPIXEL_DIM_LOOK_MS), pdTRUE, NULL, neopixel_look);
+    if (look == NULL || xTimerStart(look, 0) != pdPASS) {
+        printf("LEDs: no timer to dim them at idle or fade their colours; they stay lit and change at once\n");
+    }
+    else {
+        neopixel_fades = true;
     }
 
     return true;

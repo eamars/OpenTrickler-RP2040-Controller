@@ -99,6 +99,7 @@ bool neopixel_led_init(void);
 bool neopixel_led_config_save();
 // The stored colours the LEDs show when nothing else is said, to read
 const neopixel_led_colours_t *neopixel_led_default_colours(void);
+// The colours the LEDs fade to, from those shown, over 300 ms (ADR-023); painted at once when the module has no timer
 void neopixel_led_set_colour(rgbw_u32_t mini12864_backlight_colour, rgbw_u32_t led1_colour, rgbw_u32_t led2_colour, bool block_wait);
 
 // The lights held dimmed or lit by the console, to watch the fade (ADR-019, gate 2), or following the unit's state
