@@ -1957,6 +1957,10 @@ class Session:
             self.fail(f"reach: the simulated throw did not end with Change in {REACH_THROW_S:.0f} s: "
                       f"{state['title']} {state['right']}")
         else:
+            # The screen between throws lasts until the simulated cup is lifted and put back, some 9 s, and the sweeps
+            # here take as long on the ESP32: the reading is held at the target, so the cup is not lifted and the next
+            # throw cannot close the page being swept; let go below
+            self.send(f"sim weight {REACH_CHARGE_GR:g}")
             self.sweep("a charge, between throws")
             state = self.press_and_read("ccw", 4)
             for _ in range(4):
@@ -1970,6 +1974,7 @@ class Session:
                 self.sweep("a charge, its Change")
                 self.send("press rst 1")
                 time.sleep(0.25)
+        self.console.command("sim weight off")
         # Back from Change may have stopped the charge already, when the next throw had begun and closed the page:
         # the stop is not judged, and the simulated scale's switch below waits for the charge to have ended
         self.console.command("charge stop")
