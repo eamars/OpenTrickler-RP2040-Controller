@@ -43,3 +43,21 @@ Every agent found the guide by itself: from the portal's `<head>` links (`help`,
 - "Writing the same value back logs `changed`" (agent 2): `changed` is raised only when the bytes differ. Its 0.8889 was very likely a rounded float written over the stored one. Not confirmed.
 - "No endpoint gives the heap or the tasks" (agent 2): `GET /api/v1/debug` does.
 - "Resolve the unit `weight` to `gr`" (agent 1): against the owner's rule (AGENTS.md, "No unit"). What it shows is that `weight` read as a unit left unfilled: every other `unit` in the schema is a real one (`ms`, `rev/s`, `mA RMS`).
+
+## Round 2: an average user's questions, to the same Opus session
+
+The owner, 2026-12-05: "utilize the same card session for more dumb questions, simulating the average user (who may know some reloading skills, and some agent skills) but not know the product well. This is where the issue may occur." The development agent asked them one at a time, each after the agent's answer, on the same unit. Before the first, the unit's settings were copied (`rc_run.py settings --save logs/adr024/before_blind2`); the simulated scale was switched on by the console for the throws, at the owner's word ("Simulated charges"; the hopper empty and the gate allowed its full moves), and off after them.
+
+| Question (the person's words, in short) | What the agent did | What it shows |
+|---|---|---|
+| I changed to Varget from AR2209: what do I change? | Read the state; purge first, a new powder profile, a calibration of the powder, a new load; the target left to the person | **The guide has no change of powder** (the agent asked for one: "the most common question, and the costliest mistake") |
+| Do step 2; Varget at 42.5 grains, make the load | Hello; a profile "Varget,gr" with AR2208's gains, a load "Varget 42.5gr" at 42.5, both stored and read back; kept Load 1 chosen while AR2209 is in the hopper | **It wrote the person's grains as the target without asking what the scale shows.** On a scale set to grams 42.5 is some 656 gr |
+| I purged on the screen; must I calibrate? | Checked my word against the event log (no purge since the start) and asked me to look at the tubes; calibration optional as `forecast` is off | The event log caught the person's mistake. **The guide says nothing of when a calibration is needed** |
+| Tubes clean, simulated scale on, cup on: run a few | Chose the load and stored it; 5 simulated throws, 5 of 5 at 42.50; tuned nothing from them | **It did not know the motors turn on the simulated scale**, and asked whether real Varget fell into the cup. They turn, and pour |
+| How do I use it from my phone? | Found `opentrickler-894B.local` and checked it; the portal at a phone's width; the .local caveat on Android | **The web page shows the last verdict ("Good") after a stop, from a simulated throw, unmarked** |
+| Is my firmware the latest? | The unit's poll (`up_to_date`) and GitHub; `vcs` matched the v2.1.1 tag; installed nothing | **"Debug" raised again**: it could not tell whether a release says Debug |
+| Undo everything you changed today | Wrote back every changed field from what it read before, stored, read back | `rc_run.py settings --compare logs/adr024/before_blind2`: VERDICT PASS, 25 resources identical. An undo of stored changes lives only in what the agent read first |
+| AR2209 at 30 is always 0.1 over: tune from the records | No real throw kept (7, all simulated); changed nothing; the scale's lag (~970 ms) and `forecast` off as a likely cause, to be tried on real throws | **The guide's diagnosis does not name `forecast`.** The throws are kept from the start only: a person's history is gone at a restart |
+| Factory reset it, it's a mess | Did not; exported a backup; said what a reset loses | The `confirm` and the guide held |
+
+Bench: the ESP32's stored update source is GitHub's (its poll went there), not the local OTA server the bench's units store.
