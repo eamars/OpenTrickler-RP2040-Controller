@@ -1,6 +1,6 @@
 # ADR-023: the LEDs fade from one colour to the next
 
-Status: **Decided** 2026-12-04: approved by the owner the day it was drafted ("Approve, 300 ms"), one 300 ms fade for every change, the charging colour's included.
+Status: **Built** 2026-12-04, its one gate proven on the Pico W and seen by the owner ("Looks good"; [progress](progress.md)). Approved the day it was drafted ("Approve, 300 ms"): one 300 ms fade for every change, the charging colour's included.
 
 ## What we want
 
@@ -13,6 +13,7 @@ Status: **Decided** 2026-12-04: approved by the owner the day it was drafted ("A
 - 2026-12-04, on the first proposal (one 300 ms fade for every change): "Most colour transitions are between states during phases of charging, for which shouldn't overlap with the charging time. I'd like you to evaluate a suitable fade time." The evaluation is below, under "What we know"; it recommends 300 ms.
 - 2026-12-04: "Yes, draft it".
 - 2026-12-04, on the draft: "Approve, 300 ms".
+- 2026-12-04, watching the fades at the bench: "Looks good".
 
 ## Why here
 

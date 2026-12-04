@@ -1,6 +1,6 @@
 # ADR-023: progress
 
-## The gate: built 2026-12-04, on `adr023_gate1`; not yet run on a unit
+## The gate: built 2026-12-04, on `adr023_gate1`, proven on the Pico W; the ADR closed
 
 **What was built** (`src/services/leds/neopixel_led.c`, the module alone):
 - The colours asked for (`neopixel_asked`) and those shown (`neopixel_shown`), three lights each. `neopixel_led_set_colour()` records a change and the tick it was asked at, with each channel's level as the eye sees it at the start (from the colours shown, mid-fade too) and at the end; it paints nothing itself. The same colours asked again are painted again as before (a change of the PWM3 chain's count or order shows at once), unless a fade is running.
@@ -10,4 +10,15 @@
 
 **Built:** the Pico W, the Pico 2 W and the ESP32-S3-Pico (`logs/adr023_build_w.log`, `logs/adr023_build_2w.log`, `logs/adr023_build_esp32.log`), each with no error or warning of the module; `tools/module_graph.py` `VERDICT PASS`. The Pico W's flash 973.7 KB of 1,016 KB, the module 4.1 KB. Its cost, read from the image's symbols: some 0.6 KB of flash (the level, its square, a channel, the fade's step at 216 bytes, and what the change and the look grew by), at `-O0`, more than the draft's guess of a hundred bytes; some 30 bytes of RAM.
 
-**Left:** at the bench, with the owner's word: the cost during the pour on the Pico W (main's image and this one, `pwm3_chain_count=16` live, the motors' late feeds and the charge's tick read after `charge_cycle`), `menu_tour --compare` and `charge_cycle`, and the fade by the owner's eye.
+## At the bench, 2026-12-04 (the owner: "Bench ready")
+
+The bench's Pico W (A G&G JJB on it, v2.1.0 before), its settings copied through the console first (`logs/adr023/picow_before`), then `flash` of 2.1.0-6 (`b47729eb`) `VERDICT PASS`, the settings compared after it the same.
+
+- **The cost during the pour:** `settings/leds pwm3_chain_count=16` written live, `charge_cycle` (`VERDICT PASS`, 30.000 for 30, the cup read before and after, `logs/rc/20261204_213627_charge_cycle.log`), then `motor`: **no underrun on either motor** (coarse 116,501 steps made, fine 946,910, `coarse_underruns=0 fine_underruns=0`); `stats`: `charge_tick_us=194/71` (most/mean), `charge_reading_us=617/220`, `charge_fit_late=0`, `heap_failed=0`; the timer's task's stack 752 bytes never touched. The chain put back by its revert (2, stored). With no late feed there was nothing for main's image to be compared against, and it was not run.
+- **`menu_tour --compare tests/menu_baseline/pico_w`** (the inversion off for it and put back): every page as its baseline but two, the Charge page and the powders' list, which show the load the unit has chosen since the baseline was saved (Load 308 and AR2208 for 6.5CM and AR2209: `logs/adr023/tour_differs.png`), the difference AGENTS.md records and leaves; nothing of this change draws on the screen.
+
+- **The fade by the owner's eye:** the lights held lit (`leds lit`), LED 1 and 2 written live to red, green, blue and white 3 s apart and put back by their revert, then a `charge_cycle` (`VERDICT PASS`, 30.000 for 30): blue, yellow, the verdict's colour, blue again at the cup's lift; `leds auto` after, the LEDs' settings as stored. The owner: "Looks good".
+
+## Closed
+
+Built 2026-12-04: nothing left. Proven on the Pico W alone, the change being the LEDs' module, the application's; its one part against the chip, a paint's wait on the RP chips' PIO, is the Pico W's case, and the ESP32's paint waits for nothing. The Pico 2 W and the ESP32-S3-Pico built.
