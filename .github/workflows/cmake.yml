@@ -266,4 +266,4 @@ jobs:
           -e "s#](\.\./#](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/#g" > body.md
         printf '\nSHA-256:\n\n```\n%s\n```\n' "$(cat release/SHA256SUMS)" >> body.md
         gh release create "$TAG" release/OpenTrickler-* release/manifest.json release/SHA256SUMS \
-          --draft --prerelease --verify-tag --title "OpenTrickler $TAG" --notes-file body.md
+          --draft --prerelease --verify-tag --title "OpenTrickler Controller $TAG" --notes-file body.md
