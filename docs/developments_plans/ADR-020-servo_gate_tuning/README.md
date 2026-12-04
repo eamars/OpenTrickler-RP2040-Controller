@@ -132,9 +132,12 @@ What is new, all of it: on the web one widget, the range input (requirement 2's 
 **The order of the gates,** approved by the owner 2026-12-04 ("Approve.") and numbered so. Each fix goes in before the walk, so the walk is built on it and not moved onto it after:
 - **Gate 2:** D1, the script built without its comments: a change to the build alone, proven by the stand-in's pages and the unit serving them. First, as it gives the room the rest is built in.
 - **Gate 3:** D2, D5 and D6: the job's description, the calibration moved onto it and proven unchanged (its pages in `menu_tour`'s baselines, `reach`, `api_check`, the calibration's simulation and the stand-in), the strip and the one discard dialog.
-- **Gate 4:** D3: the actions' schema from tables, proven by `api_check` and the schema's own check (every action listed, each answered as api_v1.md says).
-- **Gate 5:** the walk (below) on all three, with D4 and D7.
-- **Gate 6:** the cut (below), and the plugs' check if the owner takes it.
+- ~~Gate 4: D3~~, ~~gate 5: the walk~~, ~~gate 6: the cut and the plugs' check~~: reordered 2026-12-04, below.
+
+**The order of the last gates, changed** (2026-12-04, at the bench's day: the owner, "continue with the development, until the end of ADR, then I will run the bench test for servo gate test when I'm at home by the end of today"; asked whether D3 may wait, "Walk first, D3 after"). The walk is what tonight's test needs; D3 is a refactor of every action. Its cost: the walk's and the check's actions are written as today's are, and moved onto D3's tables in its gate (some six rows). Numbered in the order built:
+- **Gate 4:** the walk (below) on all three, with D4 and D7.
+- **Gate 5:** the pulse let go after each move (below; the owner took the proposal, "After each move"), and the plugs' check (the owner: "Build it").
+- **Gate 6:** D3: the actions' schema from tables, the walk's and the check's actions with every other, proven by `api_check` and the schema's own check (every action listed, each answered as api_v1.md says).
 
 This widens ADR-020 past the gate, as the owner asked: D1 to D3 touch the build, the calibration and every action of the API, each proven on its own before the next.
 
@@ -211,9 +214,9 @@ What changes within a step comes from one function of the job, which fills a **v
 - **on the stand-in:** the calibration's sheet drawn from `view`, each step driven. Its mock (`tests/calibration_mock.py`) gives the view from the firmware's own tables through the PC build, as `tests/calibration_sim.py` takes its method, so the stand-in cannot say other words than the unit;
 - **on the PC build:** the tables checked: each step of each flow named, each answer on its step's key alone.
 
-**Gate 5: the walk built.** As gate 1 settles it, on the screen and on the web, from one table. The ends' position is the settings' conversion (a field's own, for every interface), the fields renamed, the web's restore converting an earlier copy, api_v1.md and the assistant's guide (`agent_guide.md`) following; the baselines' Servo gate page saved again on both boards. The gate gets a move of one shutter, in its own module, behind the gate's interface (`gate.h`). The move queue is fixed so that no write ends a mode's wait on a move it did not ask for.
+**Gate 4: the walk built** (numbered 5 until 2026-12-04's reorder). As gate 1 settles it, on the screen and on the web, from one table. The ends' position is the settings' conversion (a field's own, for every interface), the fields renamed, the web's restore converting an earlier copy, api_v1.md and the assistant's guide (`agent_guide.md`) following; the baselines' Servo gate page saved again on both boards. The gate gets a move of one shutter, in its own module, behind the gate's interface (`gate.h`). The move queue is fixed so that no write ends a mode's wait on a move it did not ask for.
 
-**Gate 6: the pulse cut at idle.** When the unit is idle (ADR-019's state), both pulses go to 0 width: the servos are limp and silent. The next move first sends the pulse the gate last held, then moves from there, so a shutter left where it was does not move, and a knocked one goes back to where the gate thought it was. While a job runs or a person is at the unit, the pulse holds.
+**Gate 5: the pulse let go after each move** (numbered 6 until the reorder; first "cut at idle", changed by the owner 2026-12-04 to the proposal in "The plugs the wrong way round": "After each move"). Outside a job, once a move has had its time, both pulses go to 0 width: the servos are limp and silent. While a job runs (a charge, the walk, the check) the pulse holds. *Superseded below in this paragraph:* when the unit is idle (ADR-019's state), both pulses go to 0 width. The next move first sends the pulse the gate last held, then moves from there, so a shutter left where it was does not move, and a knocked one goes back to where the gate thought it was. While a job runs or a person is at the unit, the pulse holds.
 
 ## How the unit shows it works
 
