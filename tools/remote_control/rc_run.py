@@ -3408,7 +3408,13 @@ class Session:
             ("an empty PATCH", write(b"PATCH", leds, b"{}"), 200),
             ("a save with a field", write(b"POST", leds + b"/save", b'{"x":1}'), 400),
             ("no such powder profile", write(b"PATCH", b"/api/v1/powder_profiles/9", b"{}"), 404),
-            ("a value with no '='", b"GET /api/v1/charge?ee HTTP/1.1\r\n" + own + b"Connection: close\r\n\r\n", 200),
+            ("a query name the path does not take, with no '=' (ADR-024)",
+             b"GET /api/v1/charge?ee HTTP/1.1\r\n" + own + b"Connection: close\r\n\r\n", 400),
+            ("a query name the path does not take (ADR-024)",
+             b"GET /api/v1/events?after=0&bogus=1 HTTP/1.1\r\n" + own + b"Connection: close\r\n\r\n", 400),
+            ("the query names the path takes", b"GET /api/v1/events?after=0&wait=1 HTTP/1.1\r\n" + own +
+             b"Connection: close\r\n\r\n", 200),
+            ("a page takes any query", b"GET /?utm=1 HTTP/1.1\r\n" + own + b"Connection: close\r\n\r\n", 200),
             ("an old /rest/ path, gone in gate 4", b"GET /rest/charge_mode_state HTTP/1.1\r\n" + own +
              b"Connection: close\r\n\r\n", 404),
             ("a Cookie of 6 KB, passed over", b"GET /api/v1/charge HTTP/1.1\r\n" + own +
@@ -3469,12 +3475,27 @@ class Session:
         self.log.write("rc", f"web_robust: a write with two unknown names: {status}, ignored {said}")
         if status != 200 or said != ["nope", "later_field"]:
             self.fail(f"web_robust: a write with two unknown names gave {status}, ignored {said}, not 200 and both")
+        if status == 200 and not body.startswith(b'{"ignored":'):
+            self.fail(f"web_robust: a write's ignored is not first in its reply (ADR-024): {body[:40]!r}")
+
+        # The page to a client that takes no gzip: a few lines of plain text saying where to read (ADR-024); to a
+        # browser, the page gzipped
+        gzip_ok = b"Accept-Encoding: gzip, deflate\r\n"
+        for name, extra, want in [("no Accept-Encoding", b"", "text/plain"), ("gzip", gzip_ok, "gzip"),
+                                  ("gzip refused", b"Accept-Encoding: gzip;q=0, identity\r\n", "text/plain")]:
+            status, headers, body, _ = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + extra +
+                                                    b"Connection: close\r\n\r\n")
+            got = "gzip" if headers.get("content-encoding") == "gzip" else headers.get("content-type", "")
+            self.log.write("rc", f"web_robust: the page, {name}: {status} {got}, {len(body)} bytes")
+            if status != 200 or not got.startswith(want) or (want == "text/plain" and b"/api/v1/agent" not in body):
+                self.fail(f"web_robust: the page, {name}: {status} {got}, not 200 {want}")
 
         # The page's ETag: unchanged since, so 304 and no body
-        status, headers, _, _ = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + b"Connection: close\r\n\r\n")
+        status, headers, _, _ = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + gzip_ok +
+                                             b"Connection: close\r\n\r\n")
         etag = headers.get("etag", "")
-        status, _, body, _ = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + b"If-None-Match: " + etag.encode() +
-                                          b"\r\nConnection: close\r\n\r\n")
+        status, _, body, _ = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + gzip_ok + b"If-None-Match: " +
+                                          etag.encode() + b"\r\nConnection: close\r\n\r\n")
         self.log.write("rc", f"web_robust: the page again with its ETag {etag}: {status}, {len(body)} bytes")
         if status != 304 or body:
             self.fail(f"web_robust: the page with its ETag gave {status} and {len(body)} bytes, not 304 and none")
@@ -3542,8 +3563,9 @@ class Session:
         if not all(checks):
             self.fail(f"web_robust: parked requests not as expected: {checks}")
 
-        # A client that stops reading part way through a page, and one that sends less of a body than it said
-        _, _, _, stalled_read = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + b"\r\n", rcvbuf=1024,
+        # A client that stops reading part way through a page, and one that sends less of a body than it said. The
+        # page as a browser takes it, gzipped: to a client that takes no gzip it is a few lines (ADR-024)
+        _, _, _, stalled_read = raw_exchange(host, b"GET / HTTP/1.1\r\n" + own + gzip_ok + b"\r\n", rcvbuf=1024,
                                              read_limit=1024)
         short = socket.create_connection((host, 80), timeout=5.0)
         short.sendall(b"POST /api/v1/charge HTTP/1.1\r\n" + own + b"Content-Type: application/json\r\n"

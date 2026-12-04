@@ -1,6 +1,7 @@
 /*
  * Each setting described once (ADR-003, gate 3); see settings.h.
  */
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -828,13 +829,10 @@ static void reply_outcome(settings_answer_t *reply, const outcome_t *outcome) {
 }
 
 
-// A write's names ignored, as "ignored": [...] at the end of the resource's object; "..." last when some did not fit
+// A write's names ignored, as "ignored": [...] opening the resource's object, so an agent reading from the top meets
+// it before the fields (ADR-024); "..." last when some did not fit. The resource's own '{' follows, taken out after
 static void write_ignored(const outcome_t *outcome, char *out, size_t room, size_t *len) {
-    if (*len == 0 || !http_json_fits(room, *len) || out[*len - 1] != '}') {
-        return;
-    }
-    *len -= 1;
-    http_json_raw(out, room, len, ",\"ignored\":[");
+    http_json_raw(out, room, len, "{\"ignored\":[");
     const char *name = outcome->ignored;
     for (uint8_t idx = 0; idx < outcome->ignored_count; idx += 1) {
         http_json_raw(out, room, len, idx > 0 ? "," : "");
@@ -844,19 +842,27 @@ static void write_ignored(const outcome_t *outcome, char *out, size_t room, size
     if (outcome->ignored_more) {
         http_json_raw(out, room, len, outcome->ignored_count > 0 ? ",\"...\"" : "\"...\"");
     }
-    http_json_raw(out, room, len, "]}");
+    http_json_raw(out, room, len, "],");
 }
 
 
-// The resource as a GET gives it; after a write, with the names it ignored (outcome NULL: none)
+// The resource as a GET gives it; after a write, with the names it ignored first (outcome NULL: none)
 static void reply_resource(settings_answer_t *reply, const settings_resource_t *resource, int32_t id,
                            const outcome_t *outcome) {
     size_t room;
     char *out = answer_buffer(reply, &room);
     size_t len = 0;
-    write_resource(resource, id, out, room, &len);
     if (outcome != NULL && (outcome->ignored_count > 0 || outcome->ignored_more)) {
         write_ignored(outcome, out, room, &len);
+        size_t start = len;
+        write_resource(resource, id, out, room, &len);
+        if (http_json_fits(room, len) && len > start + 1 && out[start] == '{') {
+            memmove(out + start, out + start + 1, len - start - 1);
+            len -= 1;
+        }
+    }
+    else {
+        write_resource(resource, id, out, room, &len);
     }
     if (!http_json_fits(room, len)) {
         answer_error(reply, 500, "failed", "the reply did not fit");
@@ -1311,31 +1317,129 @@ static const char *const settings_error_codes[] = {
     "wrong_media_type", "failed", "not_an_image", "wrong_chip", "wrong_board", "not_an_update", "not_newer",
     "wrong_slot", "hash_mismatch", "not_ready", "no_network", "not_on_hotspot", "not_now", "not_filling",
     "pin_required", "pin_wrong", "pin_locked", "no_scale", "no_storage", "on_trial", "not_kept", "bad_value",
+    "unknown_parameter",
 };
 
 
-void settings_schema_begin(settings_schema_t *schema, settings_schema_extra_fn extra) {
+void settings_schema_begin(settings_schema_t *schema, settings_schema_extra_fn extra, const char *path) {
     memset(schema, 0, sizeof(*schema));
     schema->extra = extra;
+    if (path != NULL && strlen(path) < sizeof(schema->path)) {
+        strcpy(schema->path, path);
+    }
+}
+
+
+// Whether a path the schema names (with "{id}" where a number goes) takes the path asked, of its length
+static bool schema_path_takes(const char *pattern, size_t pattern_len, const char *path) {
+    size_t path_len = strlen(path);
+    if (pattern_len == path_len && strncmp(pattern, path, path_len) == 0) {
+        return true;
+    }
+    const char *id = strstr(pattern, "{id}");
+    if (id == NULL || (size_t) (id - pattern) + 4 > pattern_len) {
+        return false;
+    }
+    size_t prefix = (size_t) (id - pattern);
+    size_t suffix = pattern_len - prefix - 4;
+    if (path_len <= prefix + suffix || strncmp(pattern, path, prefix) != 0 ||
+        strncmp(id + 4, path + path_len - suffix, suffix) != 0) {
+        return false;
+    }
+    for (size_t idx = prefix; idx < path_len - suffix; idx += 1) {
+        if (!isdigit((unsigned char) path[idx])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+
+// A resource is in the schema of a path asked (ADR-024) when the path is its own, its save's or its revert's
+static bool schema_wants_resource(const char *path, const settings_resource_t *resource) {
+    return path == NULL || schema_path_takes(resource->path, strlen(resource->path), path) ||
+           strcmp(resource->save_path, path) == 0 || strcmp(resource->revert_path, path) == 0;
+}
+
+
+// An item of the API's share is in the schema of a path asked: an action by its path, a state by its name (the
+// path's last part: /api/v1/charge, the charge's states), the events by the log's paths, the throw by its records'
+static bool schema_wants_item(const char *path, unsigned part, const char *item) {
+    if (path == NULL) {
+        return true;
+    }
+    if (part == 0) {
+        const char *at = strstr(item, "\"path\":\"");
+        if (at == NULL) {
+            return false;
+        }
+        at += 8;
+        const char *quote = strchr(at, '"');
+        return quote != NULL && schema_path_takes(at, (size_t) (quote - at), path);
+    }
+    if (part == 1) {
+        const char *name = strrchr(path, '/');
+        name = name != NULL ? name + 1 : path;
+        size_t name_len = strlen(name);
+        return name_len > 0 && item[0] == '"' && strncmp(item + 1, name, name_len) == 0 && item[1 + name_len] == '"';
+    }
+    if (part == 2) {
+        return strcmp(path, "/api/v1/events") == 0 || strcmp(path, "/api/v1/events/stream") == 0;
+    }
+    return strcmp(path, "/api/v1/charge/throws") == 0;
+}
+
+
+bool settings_schema_knows(const char *path, settings_schema_extra_fn extra) {
+    if (path == NULL || path[0] == '\0' || strcmp(path, "/api/v1/settings/save") == 0) {
+        return true;
+    }
+    if (strlen(path) >= sizeof(((settings_schema_t *) NULL)->path)) {
+        return false;   // longer than any path of the unit's
+    }
+    for (uint8_t idx = 0; idx < resource_count; idx += 1) {
+        if (schema_wants_resource(path, resources[idx])) {
+            return true;
+        }
+    }
+    for (unsigned part = 0; extra != NULL && part < 4; part += 1) {
+        const char *item;
+        for (size_t idx = 0; (item = extra(part, idx)) != NULL; idx += 1) {
+            if (schema_wants_item(path, part, item)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 
 bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
     settings_schema_t *schema = ctx;
+    const char *asked = schema->path[0] ? schema->path : NULL;
     *len = 0;
     if (schema->phase == 0) {
         http_json_raw(buf, room, len, "{\"api\":\"1\",");
         write_firmware(buf, room, len);
+        if (asked != NULL) {
+            http_json_raw(buf, room, len, ",\"part_of\":");
+            http_json_string(buf, room, len, asked);
+        }
         http_json_raw(buf, room, len, ",\"resources\":[");
         schema->phase = 1;
+        schema->written = 0;
         return true;
     }
     if (schema->phase == 1) {
         while (schema->resource < resource_count) {
             const settings_resource_t *resource = resources[schema->resource];
+            if (schema->field == 0 && !schema_wants_resource(asked, resource)) {
+                schema->resource += 1;
+                continue;
+            }
             size_t mark = *len;
             if (schema->field == 0) {
-                if (schema->resource > 0) {
+                if (schema->written > 0) {
                     http_json_raw(buf, room, len, ",");
                 }
                 http_json_raw(buf, room, len, "{\"path\":");
@@ -1356,6 +1460,10 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
                     http_json_raw(buf, room, len, "]");
                 }
                 write_optional_string(buf, room, len, "refused_while", refused_name(resource));
+                // A PATCH takes what it can of a body and names the rest (ADR-024: agents took a name it lacked
+                // for a refusal, or never saw it named)
+                http_json_raw(buf, room, len, ",\"unknown_fields\":\"ignored, not refused: the reply's 'ignored', "
+                                              "first, names them. A PATCH is live at once: there is no dry run\"");
                 http_json_raw(buf, room, len, ",\"fields\":[");
             }
             else if (schema->field <= resource->field_count) {
@@ -1370,6 +1478,9 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
             if (!stream_item_fits(buf, room, len, mark)) {
                 return true;
             }
+            if (schema->field == 0) {
+                schema->written += 1;
+            }
             if (schema->field <= resource->field_count) {
                 schema->field += 1;
             }
@@ -1383,11 +1494,12 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
     }
     if (schema->phase == 2) {
         // The actions: each save with its revert (ADR-008, gate 2), one save a call so a chunk never overflows,
-        // then the save of all, then the commands'. field: 0 the head next, 1 none written yet, 2 one written
+        // then the save of all, then the commands'. field: 0 the head next, 1 the saves
         if (schema->field == 0) {
             http_json_raw(buf, room, len, "],\"actions\":[");
             schema->resource = 0;
             schema->field = 1;
+            schema->written = 0;
             return true;
         }
         while (schema->resource < resource_count) {
@@ -1397,13 +1509,11 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
             for (size_t earlier = 0; earlier < idx; earlier += 1) {
                 done_before = done_before || strcmp(resources[earlier]->save_path, resources[idx]->save_path) == 0;
             }
-            if (done_before) {
+            if (done_before || !schema_wants_resource(asked, resources[idx])) {
                 continue;
             }
             size_t mark = *len;
-            uint8_t field_before = schema->field;
-            http_json_raw(buf, room, len, schema->field == 2 ? "," : "");
-            schema->field = 2;
+            http_json_raw(buf, room, len, schema->written > 0 ? "," : "");
             http_json_raw(buf, room, len, "{\"method\":\"POST\",\"path\":");
             http_json_string(buf, room, len, resources[idx]->save_path);
             http_json_raw(buf, room, len, ",\"fields\":[],\"refused_while\":\"never\","
@@ -1422,19 +1532,22 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
                 *len = mark;
                 buf[mark] = '\0';
                 schema->resource = (uint8_t) idx;
-                schema->field = field_before;
                 return true;
             }
+            schema->written += 1;
         }
-        size_t mark = *len;
-        http_json_raw(buf, room, len, schema->field == 2 ? "," : "");
-        http_json_raw(buf, room, len, "{\"method\":\"POST\",\"path\":\"/api/v1/settings/save\",\"fields\":[],"
-                                      "\"refused_while\":\"never\","
-                                      "\"about\":\"stores every setting and the powder profiles\"}");
-        if (!http_json_fits(room, *len) && mark > 0) {
-            *len = mark;
-            buf[mark] = '\0';
-            return true;    // the save of all begins the next chunk
+        if (asked == NULL || strcmp(asked, "/api/v1/settings/save") == 0) {
+            size_t mark = *len;
+            http_json_raw(buf, room, len, schema->written > 0 ? "," : "");
+            http_json_raw(buf, room, len, "{\"method\":\"POST\",\"path\":\"/api/v1/settings/save\",\"fields\":[],"
+                                          "\"refused_while\":\"never\","
+                                          "\"about\":\"stores every setting and the powder profiles\"}");
+            if (!http_json_fits(room, *len) && mark > 0) {
+                *len = mark;
+                buf[mark] = '\0';
+                return true;    // the save of all begins the next chunk
+            }
+            schema->written += 1;
         }
         schema->phase = 3;
         schema->resource = 0;
@@ -1443,23 +1556,27 @@ bool settings_schema_more(void *ctx, char *buf, size_t room, size_t *len) {
     }
     if (schema->phase <= 6) {
         // The commands' actions, the states, the events, the throw record's fields (the API's, handed in at the
-        // begin), as many items as fit a chunk
+        // begin), as many items as fit a chunk; of a path asked, only its own
         static const char *const heads[] = {"", "],\"states\":{", "},\"events\":[", "],\"throw\":["};
         while (schema->phase <= 6) {
             size_t part = schema->phase - 3;
             const char *item = schema->extra != NULL ? schema->extra((unsigned) part, schema->resource) : NULL;
             size_t mark = *len;
-            if (schema->resource == 0) {
+            uint8_t written = schema->written;
+            if (schema->resource == 0 && part > 0) {
                 http_json_raw(buf, room, len, heads[part]);
+                written = 0;    // a part of its own; the commands' actions follow the saves'
             }
-            if (item != NULL) {
-                // The first item of the actions follows the saves'; the first of the others, its part's head
-                http_json_raw(buf, room, len, schema->resource > 0 || part == 0 ? "," : "");
+            bool wanted = item != NULL && schema_wants_item(asked, (unsigned) part, item);
+            if (wanted) {
+                http_json_raw(buf, room, len, written > 0 ? "," : "");
                 http_json_raw(buf, room, len, item);
+                written += 1;
             }
             if (!stream_item_fits(buf, room, len, mark)) {
                 return true;
             }
+            schema->written = written;
             if (item != NULL) {
                 schema->resource += 1;
             }

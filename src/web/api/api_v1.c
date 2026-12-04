@@ -772,8 +772,10 @@ bool api_v1_init(void) {
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/display", api_v1_get_display);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/display/frame", api_v1_get_display_frame);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/debug", api_v1_get_debug);
-    ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/debug/load", api_v1_get_debug_load);
-    ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/debug/wait", api_v1_get_debug_wait);
+    ok = ok && http_server_add_route_query(HTTP_SERVER_GET, "/api/v1/debug/load", api_v1_get_debug_load,
+                                                 "rows,columns");
+    ok = ok && http_server_add_route_query(HTTP_SERVER_GET, "/api/v1/debug/wait", api_v1_get_debug_wait,
+                                                 "until_ms,wait");
     ok = ok && http_server_add_upload(HTTP_SERVER_PUT, "/api/v1/debug/upload", &api_v1_debug_upload);
     return ok;
 }

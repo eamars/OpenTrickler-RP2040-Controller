@@ -568,7 +568,8 @@ class StandIn:
             if charge["weight"] >= charge["target"]:
                 charge.update(state="waiting_for_cup_removal", in_throw=False,
                               last={"throw": charge["throw"], "result": "good", "reason": "finished",
-                                    "weight": charge["weight"]})
+                                    "weight": charge["weight"],
+                                    "simulated": self.replies["/api/v1/scale"]["driver"] == "simulated"})
                 self.add_event("throw", "finished", throw=charge["throw"], result="good", weight=charge["weight"],
                                elapsed_s=2.0)
         elif charge["state"] == "waiting_for_cup_removal":
@@ -748,9 +749,12 @@ class StandIn:
         if path in ("/api/v1/charge/stop", "/api/v1/purge/stop", "/api/v1/stop"):
             stopped = system["activity"] != "none"
             if system["activity"] == "charge":
-                # As a unit reports a stopped charge: no verdict, and the pan's own reading (none here: no scale)
-                charge.update(state="idle", in_throw=False, weight=None,
-                              last={"throw": charge["throw"], "result": "none", "reason": "stopped", "weight": 0})
+                # As a unit reports a stopped charge: a throw under way ends with no verdict; stopped between throws,
+                # the last throw keeps its own (charge_mode_throw_ended). The pan's own reading: none here, no scale
+                if charge["in_throw"]:
+                    charge["last"] = {"throw": charge["throw"], "result": "none", "reason": "stopped", "weight": 0,
+                                      "simulated": charge["last"].get("simulated", False)}
+                charge.update(state="idle", in_throw=False, weight=None)
                 self.held = 0
                 self.add_event("charge", "stopped", by="api", reason="stopped")
             if system["activity"] == "purge":

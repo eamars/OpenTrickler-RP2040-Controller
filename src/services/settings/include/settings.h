@@ -164,9 +164,16 @@ typedef struct {
     uint8_t phase;                  // 0 its head, 1 the resources, 2 the saves, 3 to 6 the API's parts, 7 the errors
     uint8_t resource;
     uint8_t field;                  // 0: the resource's head next
+    uint8_t written;                // the items its array has so far, for the commas
     settings_schema_extra_fn extra;
+    char path[40];                  // the path whose part alone is asked (ADR-024), copied: the reply's chunks are
+                                    // made where the request was; "": the whole
 } settings_schema_t;
-void settings_schema_begin(settings_schema_t *schema, settings_schema_extra_fn extra);
+// path: a path the index lists, its part of the schema alone (?path=, ADR-024); NULL or "" the whole
+void settings_schema_begin(settings_schema_t *schema, settings_schema_extra_fn extra, const char *path);
+// Whether the schema has a part for that path (a resource, its save or revert, an action, a state, the events, the
+// throw), so a path it has none for is refused before the reply begins
+bool settings_schema_knows(const char *path, settings_schema_extra_fn extra);
 bool settings_schema_more(void *schema, char *buf, size_t room, size_t *len);
 
 // Each registered table in turn, for the index (api_v1.c): NULL past the last

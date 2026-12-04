@@ -92,6 +92,8 @@ static volatile uint16_t charge_last_throw = 0;
 static volatile event_result_t charge_last_result = EVENT_RESULT_NONE;
 static volatile event_reason_t charge_last_reason = EVENT_REASON_NONE;
 static volatile float charge_last_weight = NAN;
+static volatile bool charge_last_simulated = false;
+static bool charge_throw_simulated = false;     // the open throw's, as its record has it
 static activity_by_t charge_end_by = ACTIVITY_BY_BUTTON;
 static bool charge_stop_logged = false;     // the charge's stopped event is out: at its fault, or at its end
 
@@ -140,6 +142,7 @@ static void charge_mode_throw_ended(event_reason_t reason, uint8_t motor, const 
     }
     charge_paused = false;
     charge_last_throw = charge_throw_number;
+    charge_last_simulated = charge_throw_simulated;
     charge_last_result = EVENT_RESULT_NONE;
     charge_last_reason = reason;
     charge_last_weight = scale_get_current_measurement();
@@ -938,6 +941,7 @@ void charge_mode_wait_for_cup_removal() {
     event_result_t result = error <= -fine_stop_threshold ? EVENT_RESULT_OVER :
                             error >= fine_stop_threshold ? EVENT_RESULT_UNDER : EVENT_RESULT_GOOD;
     charge_last_throw = charge_throw_number;
+    charge_last_simulated = charge_throw_simulated;
     charge_last_result = result;
     charge_last_reason = EVENT_REASON_FINISHED;
     charge_last_weight = current_measurement;
@@ -1135,9 +1139,13 @@ uint8_t charge_mode_menu(void) {
                 }
                 charge_throw_number += 1;
                 charge_paused = false;
+                // The time is this throw's from its start: none until it pours, never the last one's (ADR-024: an
+                // agent read a finished throw's time beside a stopped one)
+                last_charge_elapsed_seconds = NAN;
+                charge_throw_simulated = scale_simulation_is_on() ||
+                                         scale_get_running_driver() == SCALE_DRIVER_SIMULATED;
                 charge_throws_open(charge_throw_number, throw_charge_profile, throw_powder_profile,
-                                   charge_mode_config.target_charge_weight,
-                                   scale_simulation_is_on() || scale_get_running_driver() == SCALE_DRIVER_SIMULATED);
+                                   charge_mode_config.target_charge_weight, charge_throw_simulated);
                 event_t throw_started = {.source = EVENT_SOURCE_THROW, .kind = EVENT_STARTED,
                                          .throw_number = charge_throw_number,
                                          .number = throw_powder_profile, .result = throw_charge_profile,
@@ -1345,6 +1353,7 @@ void charge_mode_get_status(charge_status_t * status) {
     status->last_result = charge_last_result;
     status->last_reason = charge_last_reason;
     status->last_weight = charge_last_weight;
+    status->last_simulated = charge_last_simulated;
 }
 
 

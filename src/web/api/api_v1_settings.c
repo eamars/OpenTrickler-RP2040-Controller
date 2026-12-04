@@ -78,13 +78,27 @@ static const char *api_settings_schema_extra(unsigned part, size_t idx) {
 }
 
 
-// GET /api/v1/schema
+// GET /api/v1/schema, whole; ?path=<a path the index lists> its part alone (ADR-024): an agent read 58 KB for one
+// resource's fields
 static void api_settings_schema(const http_server_request_t *request, http_server_reply_t *reply) {
-    (void) request;
+    char path[64];
+    if (!http_server_query_value(request->query, "path", path, sizeof(path))) {
+        path[0] = '\0';
+    }
+    if (!settings_schema_knows(path, api_settings_schema_extra)) {
+        http_server_reply_error(reply, 404, "not_found", "the schema has no part for that path: the index lists them");
+        return;
+    }
     settings_schema_t *schema = http_server_reply_context(reply, sizeof(settings_schema_t));
-    settings_schema_begin(schema, api_settings_schema_extra);
+    if (schema == NULL) {
+        http_server_reply_error(reply, 500, "failed", "no room for the schema's state");
+        return;
+    }
+    settings_schema_begin(schema, api_settings_schema_extra, path);
     http_server_reply_stream(reply, 200, "application/json", settings_schema_more, schema);
-    http_server_reply_etag(reply, api_settings_etag);
+    if (path[0] == '\0') {
+        http_server_reply_etag(reply, api_settings_etag);   // the whole only: a part is another body
+    }
 }
 
 
@@ -106,5 +120,5 @@ void api_v1_settings_init(void) {
     }
     http_server_add_route(HTTP_SERVER_GET, "/api/v1/settings", api_settings_export);
     http_server_add_route(HTTP_SERVER_POST, "/api/v1/settings/save", api_settings_save_all);
-    http_server_add_route(HTTP_SERVER_GET, "/api/v1/schema", api_settings_schema);
+    http_server_add_route_query(HTTP_SERVER_GET, "/api/v1/schema", api_settings_schema, "path");
 }

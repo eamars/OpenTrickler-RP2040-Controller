@@ -254,6 +254,8 @@ static void write_charge(char *out, size_t room, size_t *len) {
     http_json_string(out, room, len, events_reason_name(charge.last_reason));
     http_json_raw(out, room, len, ",\"weight\":");
     http_json_number(out, room, len, charge.last_weight, 6);
+    http_json_raw(out, room, len, ",\"simulated\":");
+    http_json_bool(out, room, len, charge.last_simulated);
     http_json_raw(out, room, len, "},\"event_seq\":");
     http_json_integer(out, room, len, (long) events_latest_seq());
     http_json_raw(out, room, len, "}");
@@ -3022,7 +3024,7 @@ bool api_v1_commands_init(void) {
     ok = ok && http_server_add_route(HTTP_SERVER_PATCH, "/api/v1/charge", api_v1_patch_charge);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/charge/start", api_v1_charge_start);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/charge/stop", api_v1_charge_stop);
-    ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/charge/throws", api_v1_get_throws);
+    ok = ok && http_server_add_route_query(HTTP_SERVER_GET, "/api/v1/charge/throws", api_v1_get_throws, "after,wait");
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/purge", api_v1_get_purge);
     ok = ok && http_server_add_route(HTTP_SERVER_PATCH, "/api/v1/purge", api_v1_patch_purge);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/purge/start", api_v1_purge_start);
@@ -3035,8 +3037,8 @@ bool api_v1_commands_init(void) {
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/save", api_v1_calibration_save);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/stop", api_v1_calibration_stop);
     ok = ok && api_v1_job_routes();
-    ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/events", api_v1_get_events);
-    ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/events/stream", api_v1_get_events_stream);
+    ok = ok && http_server_add_route_query(HTTP_SERVER_GET, "/api/v1/events", api_v1_get_events, "after,wait");
+    ok = ok && http_server_add_route_query(HTTP_SERVER_GET, "/api/v1/events/stream", api_v1_get_events_stream, "after");
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/debug/routes", api_v1_get_routes);
     http_server_set_usage(api_v1_usage);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/scale", api_v1_get_scale);

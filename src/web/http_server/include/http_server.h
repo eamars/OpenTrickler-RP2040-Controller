@@ -47,6 +47,7 @@ typedef struct {
     int32_t path_id;             // the number in place of "{id}", or -1
     const char *if_none_match;   // or NULL
     const char *last_event_id;   // Last-Event-ID, which a browser's event source sends when it reconnects; or NULL
+    bool accepts_gzip;           // its Accept-Encoding takes gzip: every browser's does (ADR-024)
 } http_server_request_t;
 
 typedef struct http_server_reply http_server_reply_t;
@@ -72,6 +73,14 @@ typedef struct {
  * @return false when the table is full
  */
 bool http_server_add_route(http_server_method_t method, const char *path, http_server_handler_t handler);
+
+/**
+ * @brief A route whose path takes a query: query_names its names, by commas ("after,wait"), kept, not copied. Under
+ * /api/, a name a route does not take is refused, 400 unknown_parameter; a route added without names takes none
+ * @return false when the table is full
+ */
+bool http_server_add_route_query(http_server_method_t method, const char *path, http_server_handler_t handler,
+                                 const char *query_names);
 
 // A route that takes its body in pieces as it comes, never held whole: ADR-004's image, a PUT of bytes of any length.
 // The handler keeps its state in the request's context (http_server_reply_context in begin and end; ctx in piece and
@@ -143,7 +152,7 @@ bool http_server_reply_woke_ready(const http_server_reply_t *reply);
 
 // A small area that lives with the request until its reply is out: a streamed or a parked reply's state. NULL when
 // size is more than HTTP_SERVER_CONTEXT_MAX
-#define HTTP_SERVER_CONTEXT_MAX 32
+#define HTTP_SERVER_CONTEXT_MAX 64    // the schema of a path asked keeps its path (ADR-024)
 void *http_server_reply_context(http_server_reply_t *reply, size_t size);
 
 // A query's value by its name, decoded ('+' a space), into out. False when the name is not there
