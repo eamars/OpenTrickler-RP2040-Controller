@@ -19,6 +19,14 @@ The bench's Pico W (A G&G JJB on it, v2.1.0 before), its settings copied through
 
 - **The fade by the owner's eye:** the lights held lit (`leds lit`), LED 1 and 2 written live to red, green, blue and white 3 s apart and put back by their revert, then a `charge_cycle` (`VERDICT PASS`, 30.000 for 30): blue, yellow, the verdict's colour, blue again at the cup's lift; `leds auto` after, the LEDs' settings as stored. The owner: "Looks good".
 
+## On the ESP32-S3-Pico, 2026-12-04 (the owner: "Can you run the same test on ESP32")
+
+In the Pico 2 W's controller, with the A&D, and **its servo gate enabled and moving through each charge** (the owner: "I want you to enable the servo gate during the run to keep it closer to the real life"). Its settings copied through the console first (`logs/adr023/esp32_before`), `flash` of 2.1.0-6 (`b47729eb`) `VERDICT PASS`, the settings compared after it the same.
+
+- **The cost during the pour:** `pwm3_chain_count=16` and Load 1's powder (AR2209, its stored NewProfile7 has no gains) written live, `charge_cycle` `VERDICT PASS` (30.000 for 30, the cup 0.0 before and after, the gate's pulses on at the start and let go at the end, `logs/rc/20261204_214220_charge_cycle.log`), then `motor`: **no underrun on either motor** (coarse 70,905 steps, fine 1,163,687); `stats`: `charge_tick_us=573/25`, `charge_reading_us=1899/120`, `charge_fit_late=0`, `heap_failed=0`. The chain and the load put back as stored.
+- **`menu_tour --compare tests/menu_baseline/pico2_w`:** three pages differ, none drawn by this change. The Charge page and the powders' list are pixel for pixel this controller's tour on v2.1.0 at 18:43 the same day; the Servo gate page differs from the baseline, saved with no gate fitted, and from 18:43's only in its Shutters row, where the gate stood (Closed now, Open then; `logs/adr023/esp32_gate_page.png`).
+- **The fade by the owner's eye:** as on the Pico W, the colours 3 s apart, then a `charge_cycle` (`VERDICT PASS`) with the gate moving. The owner: "Looks good". Asked why the gate closed before the throw's end: this controller stores `coarse_stop_gate_ratio=0.5`, so at the coarse stop the gate goes half closed, then closed at the throw's end; nothing of the test.
+
 ## Closed
 
-Built 2026-12-04: nothing left. Proven on the Pico W alone, the change being the LEDs' module, the application's; its one part against the chip, a paint's wait on the RP chips' PIO, is the Pico W's case, and the ESP32's paint waits for nothing. The Pico 2 W and the ESP32-S3-Pico built.
+Built 2026-12-04: nothing left. Proven on the Pico W, whose PIO's wait is the case of a paint against the chip, and at the owner's ask on the ESP32-S3-Pico with its gate moving. The Pico 2 W built.
