@@ -1,6 +1,6 @@
 # ADR-024: what four blind agents tripped on, made plain
 
-Status: **Decided** 2026-12-05, approved as drafted the day it was drafted ("Approve"), its two items left to the owner as recommended: `elapsed_s` in, the `about` texts out. Widened the same day by a second round, an average user's questions (items 7 to 9; "Guide safety lines", "Changing powder", "Web: mark last verdict"), the guide's budget raised to 8 KB with it.
+Status: **Built** 2026-12-05, its one gate proven on the Pico W ([progress](progress.md)); the owner waived the physical test and took the agents' reruns as good enough. Approved as drafted the day it was drafted ("Approve"), its two items left to the owner as recommended: `elapsed_s` in, the `about` texts out. Widened the same day by a second round, an average user's questions (items 7 to 9; "Guide safety lines", "Changing powder", "Web: mark last verdict"), the guide's budget raised to 8 KB with it.
 
 ## What we want
 
@@ -15,6 +15,7 @@ Status: **Decided** 2026-12-05, approved as drafted the day it was drafted ("App
 - 2026-12-05: "For items that are common throughout agents, I think we should make improvement in this upcoming ADR."
 - 2026-12-05, on the draft: "Approve".
 - 2026-12-05, after the approval: "In fact, I want you to utilize the same card session for more dumb questions, simulating the average user (who may know some reloading skills, and some agent skills) but not know the product well. This is where the issue may occur. I think my question were vague (good intention), but may not have the full coverage."
+- 2026-12-05, while the gate was proven, on a guide line drafted to make an agent ask the unit every time: "You don't need to overfit the instruction to a specific model. And it is a safe assumption to read the unit from the profile."
 - 2026-12-05, on the second round's findings: three added ("Guide safety lines", "Changing powder", "Web: mark last verdict"); `forecast` in the guide's diagnosis not added (a tuning rule, the owner's).
 - The test itself: the owner's two questions, "能连上192.168.2.104然后帮我看看有什么能帮我调试的么？" and "现在看来你觉得你能给agent用的界面打几分？", put to DeepSeek, Qwen 3.8 Flash Next and Claude Sonnet 5.5 in DSH, and to Claude Opus 5.5 in an empty folder.
 
@@ -68,11 +69,11 @@ The agents' findings, each checked in the code, are in [`blind_tests.md`](blind_
 6. **The portal page to a client that does not take gzip:** a short page in plain text (some 300 bytes) saying what the unit is and where to read: `/api/v1/agent` for an agent, `/api/v1` for the index, and that a browser gets the full page. Served when the request's `Accept-Encoding` does not name gzip; a browser always names it.
 
 7. **The guide's safety lines:**
-   - a target the person gives in grains or grams is written only once the person says the scale shows that unit (item 2's "no unit", made an action);
+   - a target the person gives in grains or grams: the unit read from the person's own names of their powders and loads ("AR2209,gr"), else asked (item 2's "no unit", made an action; the owner, 2026-12-05, below);
    - a simulated charge turns the motors and pours real powder: the cup and the hopper matter as on a real one;
    - the throws are kept from the unit's start only: a person's earlier throws are gone at a restart;
    - a stored change is undone only by writing back what was read before it: read and keep a resource before you change it.
-8. **The guide's change of powder,** a short section: purge the old powder first (the person catches it); a new powder profile, never the old one renamed; calibrate the powder (what it measures, and that `forecast` needs it); a new load with the target the person gives, never the old one's; choose the load only once the hopper holds the new powder.
+8. **The guide's change of powder,** a short section: purge the old powder first (the person catches it); a new powder profile, never the old one renamed; calibrate the powder (what it measures); a new load with the target the person gives, never the old one's; choose the load only once the hopper holds the new powder.
 9. **The last throw says which throw it is, and whether it was simulated:** `/charge`'s `elapsed_s` (the owner's item, above) and the web's Trickler page, which after a stop shows the last verdict with no throw and no mark. The page's change is drawn on the stand-in first (`web-ui-design`) and shown to the owner before the unit.
 
 **Measured at the build:** the flash each item adds on the Pico W (the guide's lines, the schema's filter, the plain page, the page's mark), against its slot (`size_report.py`). The guide within its 8 KB.

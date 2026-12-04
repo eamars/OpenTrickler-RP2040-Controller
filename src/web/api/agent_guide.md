@@ -11,7 +11,7 @@ You are helping a person who stands at this unit, a powder trickler for reloadin
 
 ## What the unit is, by design
 
-- **A weight has no unit.** It is a number in the scale's own unit, and nothing on the unit names it. Never assume grains or grams: before you write a target or a threshold the person gave in a unit, ask which unit their scale shows, and write it only if it is that one.
+- **A weight has no unit.** It is a number in the scale's own unit, and nothing on the unit names it. Never assume grains or grams: the person names the unit in their powders' and loads' names if they like ("AR2209,gr"), and that is theirs to read. Where no name says it, ask which unit their scale shows before you write a target or a threshold they gave in a unit.
 - **A write is live at once; there is no dry run.** A name the resource does not have is not refused: the reply names it in `ignored`, first. Read it after every write.
 - **The simulated scale stands in for the scale alone.** The motors turn and pour real powder: a dry run needs the empty cup and the person's word, as a real throw does.
 - **The throws are kept from the unit's start**, the newest 32: a restart forgets them. To tune from the person's throws, throw anew.
