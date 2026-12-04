@@ -1,6 +1,6 @@
 """The stored records and their enums against each floor, a release units update from (ADR-009, 2026-11-26; ADR-017,
-gate 1): v1.21, the last v1, and v2.0.0, the v2.0 beta, whose units take the formal release over Wi-Fi (the owner,
-2026-11-29).
+gate 1): v1.21, the last v1; v2.0.0, the v2.0 beta, whose units take the formal release over Wi-Fi (the owner,
+2026-11-29); and v2.1.0, the formal 2.0 release.
 
 The owner: "NEVER INSERT, always append for EEPROM record", and "The upgrade should be always from release to release".
 The shared migration (src/services/storage/common.c, load_config) reads an earlier record as the start of today's, so it
@@ -19,7 +19,7 @@ mean what it meant there. Checked here against each floor, from the sources (the
   release field names `uint8_t`, the one byte it lay in. A value past its integer the compiler refuses itself;
 - the portal reads a v1 backup's scale make as the make v1.21 stored by that number.
 A floor's exceptions (a record read by its past layouts, a field in its filler, an enum renamed, a value still open)
-are its own: v2.0.0 has none, its records being today's at its tag.
+are its own: v2.0.0 and v2.1.0 have none, their records being today's at their tags.
 And from the compiler's own layout, each ELF given with --elf (CI gives both boards'), read from its DWARF:
 - each record's fields at a floor lie where they lay then (its layouts, read once and kept here), but a record of its
   past layouts;
@@ -320,6 +320,152 @@ V200_LAYOUTS = {
     ]),
 }
 
+# v2.1.0's layout (the formal 2.0 release): printed by --print-layouts from its release's own Pico W image, built by
+# CI at the tag; its Pico 2 W image lays every record out the same
+V210_LAYOUTS = {
+    'charge_profile_t': (24, [
+        ('name', 0, 16),
+        ('target', 16, 4),
+        ('powder_profile', 20, 1),
+        ('unused', 21, 3),
+    ]),
+    'eeprom_charge_mode_data_t': (84, [
+        ('charge_mode_data_rev', 0, 2),
+        ('coarse_stop_threshold', 4, 4),
+        ('fine_stop_threshold', 8, 4),
+        ('set_point_sd_margin', 12, 4),
+        ('set_point_mean_margin', 16, 4),
+        ('coarse_stop_gate_ratio', 20, 4),
+        ('coarse_stop_backoff_enable', 24, 1),
+        ('coarse_stop_backoff_turns', 28, 4),
+        ('coarse_stop_backoff_speed_rps', 32, 4),
+        ('decimal_places', 36, 1),
+        ('precharge_enable', 37, 1),
+        ('precharge_time_ms', 40, 4),
+        ('precharge_speed_rps', 44, 4),
+        ('neopixel_normal_charge_colour', 48, 4),
+        ('neopixel_under_charge_colour', 52, 4),
+        ('neopixel_over_charge_colour', 56, 4),
+        ('neopixel_not_ready_colour', 60, 4),
+        ('cup_capacity', 64, 4),
+        ('cup_weight', 68, 4),
+        ('auto_tune', 72, 1),
+        ('forecast', 76, 1),
+        ('precharge_delay_ms', 80, 4),
+    ]),
+    'eeprom_charge_profile_data_t': (196, [
+        ('zero', 0, 2),
+        ('chosen', 2, 2),
+        ('profiles', 4, 192),
+    ]),
+    'eeprom_motor_data_t': (60, [
+        ('motor_data_rev', 0, 4),
+        ('motor_data', 4, 56),
+    ]),
+    'eeprom_neopixel_led_metadata_t': (24, [
+        ('neopixel_data_rev', 0, 2),
+        ('default_led_colours', 4, 12),
+        ('pwm_out_led_chain_count', 16, 1),
+        ('pwm_out_led_colour_order', 17, 1),
+        ('pwm_out_led_is_rgbw', 18, 1),
+        ('dim_after_minutes', 20, 1),
+    ]),
+    'eeprom_profile_data_t': (580, [
+        ('profile_data_rev', 0, 2),
+        ('current_profile_idx', 2, 2),
+        ('profiles', 4, 576),
+    ]),
+    'eeprom_scale_data_t': (52, [
+        ('scale_data_rev', 0, 2),
+        ('scale_driver', 2, 1),
+        ('scale_baudrate', 3, 1),
+        ('scale_uart_format', 4, 1),
+        ('settle_ms', 8, 4),
+        ('lag', 12, 40),
+    ]),
+    'eeprom_servo_gate_config_t': (28, [
+        ('servo_gate_config_rev', 0, 2),
+        ('servo_gate_enable', 2, 1),
+        ('shutter0_close_duty_cycle', 4, 4),
+        ('shutter0_open_duty_cycle', 8, 4),
+        ('shutter1_close_duty_cycle', 12, 4),
+        ('shutter1_open_duty_cycle', 16, 4),
+        ('shutter_close_speed_pct_s', 20, 4),
+        ('shutter_open_speed_pct_s', 24, 4),
+    ]),
+    'eeprom_update_config_t': (132, [
+        ('update_config_rev', 0, 2),
+        ('channel', 2, 1),
+        ('source', 3, 128),
+    ]),
+    'eeprom_wireless_metadata_t': (112, [
+        ('wireless_data_rev', 0, 2),
+        ('ssid', 2, 32),
+        ('pw', 34, 64),
+        ('auth', 98, 1),
+        ('timeout_ms', 100, 4),
+        ('enable', 104, 1),
+        ('setup_done', 105, 1),
+        ('pin_required', 108, 4),
+    ]),
+    'mini_12864_module_config_t': (8, [
+        ('data_rev', 0, 4),
+        ('inverted_encoder_direction', 4, 1),
+        ('display_rotation', 5, 1),
+        ('inverted_display', 6, 1),
+        ('charge_view', 7, 1),
+    ]),
+    'motor_persistent_config_t': (28, [
+        ('full_steps_per_rotation', 0, 4),
+        ('current_ma', 4, 2),
+        ('microsteps', 6, 2),
+        ('max_speed_rps', 8, 2),
+        ('r_sense', 10, 2),
+        ('angular_acceleration', 12, 4),
+        ('min_speed_rps', 16, 4),
+        ('gear_ratio', 20, 4),
+        ('inverted_direction', 24, 1),
+        ('inverted_enable', 25, 1),
+    ]),
+    'neopixel_led_colours_t': (12, [
+        ('led1_colour', 0, 4),
+        ('led2_colour', 4, 4),
+        ('mini12864_backlight_colour', 8, 4),
+    ]),
+    'profile_t': (72, [
+        ('rev', 0, 4),
+        ('compatibility', 4, 4),
+        ('name', 8, 16),
+        ('coarse_kp', 24, 4),
+        ('coarse_ki', 28, 4),
+        ('coarse_kd', 32, 4),
+        ('coarse_min_flow_speed_rps', 36, 4),
+        ('coarse_max_flow_speed_rps', 40, 4),
+        ('fine_kp', 44, 4),
+        ('fine_ki', 48, 4),
+        ('fine_kd', 52, 4),
+        ('fine_min_flow_speed_rps', 56, 4),
+        ('fine_max_flow_speed_rps', 60, 4),
+        ('fine_weight_per_turn', 64, 4),
+        ('coarse_weight_per_turn', 68, 4),
+    ]),
+    'scale_lag_point_t': (8, [
+        ('flow_per_s', 0, 4),
+        ('lag_ms', 4, 4),
+    ]),
+    'update_note_t': (20, [
+        ('rev', 0, 2),
+        ('tried', 2, 1),
+        ('stage', 3, 1),
+        ('version', 4, 4),
+        ('last_result', 8, 1),
+        ('last_reason', 9, 1),
+        ('last_reset', 10, 2),
+        ('last_version', 12, 4),
+        ('on_version', 16, 4),
+    ]),
+}
+
 # The floors, each a release units update from, with its exceptions: its tag, its records' layout, its records read by
 # their past layouts, its fields in its filler, its enums renamed since, the integer its enums lay in (None: as its own
 # source names it), its values still open
@@ -327,6 +473,8 @@ FLOORS = [
     {"tag": "v1.21", "layouts": V121_LAYOUTS, "past": V121_PAST_LAYOUTS, "filler": V121_KNOWN_FILLER,
      "renamed": V121_ENUM_RENAMED, "enum_integer": V121_ENUM_INTEGER, "open": V121_KNOWN_OPEN},
     {"tag": "v2.0.0", "layouts": V200_LAYOUTS, "past": {}, "filler": {}, "renamed": {}, "enum_integer": None,
+     "open": {}},
+    {"tag": "v2.1.0", "layouts": V210_LAYOUTS, "past": {}, "filler": {}, "renamed": {}, "enum_integer": None,
      "open": {}},
 ]
 # The release whose web page made the backups the portal reads by the old codes
