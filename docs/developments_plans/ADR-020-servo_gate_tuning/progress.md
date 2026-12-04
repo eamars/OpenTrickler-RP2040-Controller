@@ -177,3 +177,7 @@ On `adr020_gate4`, after gate 5. D3's design drafted and approved ("Build it who
 **Checked:**
 - On the Pico W: every action's choices objects, and `unit_api.py` taking a right answer and refusing a wrong one with `not_a_choice` for each of the four, on the unit's schema and on the stand-in's; the largest schema item 1,097 bytes (a chunk holds 1,526); `api_check` VERDICT PASS. The stand-in served the walk's two parts and ten answers, and the set-up's five steps.
 - **The ESP32, the image for the owner's test:** the final commit's (`2.0.1-59`, `61314d26`) flashed at the owner's word ("Yes, flash it"), its settings the same across it and after; `api_check` VERDICT PASS; `menu_tour` the same as gate 5's (the controller's load on the Charge page and the powder's calibration page). The gate off throughout.
+
+## Closed, 2026-12-04
+
+At the owner's word ("Test together with the ADR-020. I need you to assume the code is good, and make sure the code base is production ready. I could raise minor issues tonight but it should not game breaking changes"). Every gate built and proven at the bench with no servo moved; D3's tables measured and dropped (gate 6). The test of a real gate is the owner's, at the PR's review, on the ESP32 with an image of this branch merged locally with ADR-022's (`sign_off.md`; ADR-022's own rows after it). A finding there is fixed in this PR.
