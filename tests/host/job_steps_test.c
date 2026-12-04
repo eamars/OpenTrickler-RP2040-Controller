@@ -95,7 +95,7 @@ static bool job_steps_check(const job_desc_t *job, char *why, size_t room) {
                 return false;
             }
             if (step->kind != JOB_STEP_ASK && step->kind != JOB_STEP_WAIT && step->kind != JOB_STEP_ADJUST &&
-                step->kind != JOB_STEP_RESULT && step->kind != JOB_STEP_CONTROL) {
+                step->kind != JOB_STEP_RESULT && step->kind != JOB_STEP_CONTROL && step->kind != JOB_STEP_CHOOSE) {
                 snprintf(why, room, "%s, %s, %s: no such kind", job->title, flow->name, step->name);
                 return false;
             }
@@ -106,6 +106,23 @@ static bool job_steps_check(const job_desc_t *job, char *why, size_t room) {
                 snprintf(why, room, "%s, %s, %s: a control without its action, settings or answer", job->title,
                          flow->name, step->name);
                 return false;
+            }
+            // A choice: two rows at least, each with its answer, and no key of its own
+            if (step->kind == JOB_STEP_CHOOSE) {
+                int rows = 0;
+                for (const job_choice_t *choice = step->choices; choice != NULL && choice->label != NULL; choice += 1) {
+                    if (choice->answer == NULL || choice->answer[0] == '\0') {
+                        snprintf(why, room, "%s, %s, %s: a choice without its answer", job->title, flow->name,
+                                 step->name);
+                        return false;
+                    }
+                    rows += 1;
+                }
+                if (rows < 2 || step->key != NULL) {
+                    snprintf(why, room, "%s, %s, %s: a choice of fewer than two rows, or with a key", job->title,
+                             flow->name, step->name);
+                    return false;
+                }
             }
             if (step->range_step > 0.0f && (step->kind != JOB_STEP_ADJUST || !(step->range_max > step->range_min))) {
                 snprintf(why, room, "%s, %s, %s: a range off an adjust, or empty", job->title, flow->name, step->name);
@@ -146,7 +163,7 @@ static void json_text(const char *text) {
 
 
 static void json_job(const job_desc_t *job) {
-    static const char *const kinds[] = {"ask", "wait", "adjust", "result", "control"};
+    static const char *const kinds[] = {"ask", "wait", "adjust", "result", "control", "choose"};
     printf("{\"title\": ");
     json_text(job->title);
     printf(", \"word\": ");
@@ -198,6 +215,14 @@ static void json_job(const job_desc_t *job) {
             for (int field = 0; step->fields != NULL && step->fields[field] != NULL; field += 1) {
                 printf("%s", field > 0 ? ", " : "");
                 json_text(step->fields[field]);
+            }
+            printf("], \"choices\": [");
+            for (const job_choice_t *choice = step->choices; choice != NULL && choice->label != NULL; choice += 1) {
+                printf("%s{\"label\": ", choice == step->choices ? "" : ", ");
+                json_text(choice->label);
+                printf(", \"answer\": ");
+                json_text(choice->answer);
+                printf("}");
             }
             printf("]}");
         }

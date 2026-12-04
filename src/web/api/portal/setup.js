@@ -375,6 +375,7 @@ async function drawGateStep(page) {
     const fitted = resource ? resource.fields.find((f) => f.name === "enable") : null;
     const values = settings.ok ? settings.data : {};
     const walk = element("button", {class: "ghost", type: "button", disabled: values.enable !== true}, "Set up by watching");
+    const check = element("button", {class: "ghost", type: "button", disabled: values.enable !== true}, "Check plugs");
     const write = async (value) => {
         const reply = await api("PATCH", path, {enable: value});
         if (!reply.ok) {
@@ -382,22 +383,20 @@ async function drawGateStep(page) {
             return;
         }
         Object.assign(values, reply.data);
-        walk.disabled = values.enable !== true;
+        walk.disabled = check.disabled = values.enable !== true;
         await api("POST", `${path}/save`, {});
     };
-    walk.onclick = async () => {
-        const reply = await api("POST", `${GATE_WALK}/start`, {});
-        reply.ok ? followSteps(gateWalkJob(), {owner: page, page: "setup"}) : refusal(reply, "Not started");
-    };
+    walk.onclick = () => startGateWalk("walk", () => followSteps(gateWalkJob(), {owner: page, page: "setup"}));
+    check.onclick = () => startGateWalk("check", () => followSteps(gateWalkJob(), {owner: page, page: "setup"}));
     page.replaceChildren(...setupFrame("gate",
         element("div", {class: "setup-body"},
                 element("h2", {}, "Servo gate"),
                 element("div", {class: "field"}, element("label", {for: "setup-gate"}, "Fitted"),
                         fitted ? control("setup-gate", fitted, values.enable, write) : null,
                         fitted ? element("p", {class: "field-help"}, fitted.about) : null),
-                element("div", {class: "field"}, walk,
+                element("div", {class: "field"}, element("div", {class: "pair"}, walk, check),
                         element("p", {class: "field-help"},
-                                "Each shutter's ends and the speeds, set by watching the gate move. It can be done later, in Settings.")),
+                                "Set up: each shutter's ends and the speeds, set by watching the gate move. Check plugs: whether each servo is plugged in as its ends say. Both can be done later, in Settings.")),
                 element("div", {class: "setup-actions"}, nextButton("gate"), skipButton("gate")))));
 }
 

@@ -26,7 +26,15 @@ typedef enum : uint8_t {
     JOB_STEP_CONTROL,       // a control (the walk's speeds, ADR-020 gate 4): its action's row (its value the view's
                             // text, its click its action's answer), then the settings' own rows, set in their rows;
                             // the way out at the left, the answer at the right
+    JOB_STEP_CHOOSE,        // a list (the plugs' check's "Which way?", ADR-020 gate 5): a row for each choice, a click
+                            // its answer; its way out is Back, the title's "<"
 } job_step_kind_t;
+
+// A choose step's row: its words and the word its click sends
+typedef struct {
+    const char *label;                      // NULL past the last
+    const char *answer;
+} job_choice_t;
 
 #define JOB_STEP_LINES 3
 #define JOB_VIEW_TEXT 28        // a line's room, as the 12864's (MENU_TEXT)
@@ -56,6 +64,8 @@ typedef struct {
     const char *action_answer;
     const char *path;
     const char *const *fields;
+    // A choose step's rows, each a label and its answer, ending in one whose label is NULL
+    const job_choice_t *choices;
 } job_step_t;
 
 // A part of a job: its steps, in no order the job must keep (the job says which step it is at)
@@ -127,7 +137,7 @@ const job_flow_t *job_steps_flow(const job_desc_t *job, const char *name);
 // A step's line at idx with the view's text put in for "%s"; false past its last line
 bool job_steps_line(const job_step_t *step, int idx, const char *text, char *out, size_t room);
 
-// Whether the word is the step's answer
+// Whether the word is the step's answer, or one of its choices'
 bool job_steps_is_answer(const job_step_t *step, const char *word);
 
 // The view's title: the step's own, else the view's

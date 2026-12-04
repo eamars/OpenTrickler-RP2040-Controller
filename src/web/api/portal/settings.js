@@ -93,6 +93,12 @@ function followGateWalk(owner) {
     followSteps(gateWalkJob(), {owner, page: "settings", ended: () => pageShown === "settings" && route()});
 }
 
+// The walk or the plugs' check (ADR-020, gate 5) started, its steps followed in the sheet over the page
+async function startGateWalk(part, follow) {
+    const reply = await api("POST", `${GATE_WALK}/start`, {part});
+    reply.ok ? follow() : refusal(reply, "Not started");
+}
+
 function drawGateControl() {
     const open = element("button", {class: "ghost", type: "button"}, "Open");
     const close = element("button", {class: "ghost", type: "button"}, "Close");
@@ -100,13 +106,14 @@ function drawGateControl() {
     const more = element("button", {class: "key", type: "button", "aria-label": "More open"}, "+");
     const shown = element("output", {class: "gate-open", "aria-live": "polite"}, "--");
     const walk = element("button", {class: "ghost", type: "button"}, "Set up by watching");
+    const check = element("button", {class: "ghost", type: "button"}, "Check plugs");
     const line = element("p", {class: "field-help"});
     let ratio = null;
     const draw = (gate) => {
         const off = gate === null || gate.state === "disabled";
         ratio = off ? null : gate.ratio;
         shown.textContent = ratio === null ? "--" : `${Math.round((1 - ratio) * 100)} %`;
-        [open, close, less, more, walk].forEach((button) => button.disabled = off);
+        [open, close, less, more, walk, check].forEach((button) => button.disabled = off);
         line.textContent = gate === null ? "Not read." :
             (off ? "Off: turn on Fitted below to move it or set it up." :
              (gate.state === "held" ? "Held where it was left: it moves again when set." : "Moves it now; nothing is stored."));
@@ -130,13 +137,12 @@ function drawGateControl() {
                                  element("div", {class: "pair"}, open, close),
                                  line),
                          element("div", {class: "field"},
-                                 walk,
+                                 element("div", {class: "pair"}, walk, check),
                                  element("p", {class: "field-help"},
-                                         "Each shutter's ends and the speeds, set by watching the gate move.")));
-    walk.onclick = async () => {
-        const reply = await api("POST", `${GATE_WALK}/start`, {});
-        reply.ok ? followGateWalk(card) : refusal(reply, "Not started");
-    };
+                                         "Set up: each shutter's ends and the speeds, set by watching the gate move. " +
+                                         "Check plugs: whether each servo is plugged in as its ends say.")));
+    walk.onclick = () => startGateWalk("walk", () => followGateWalk(card));
+    check.onclick = () => startGateWalk("check", () => followGateWalk(card));
     // A walk started at the unit or in another browser: its sheet here too
     watchJob("gate_walk", "settings", card, async () => {
         refresh();
@@ -445,6 +451,11 @@ function stepCard(job, view, act) {
     }
     if (step.kind === "control") {
         card.append(stepControl(step, act));
+    }
+    if (step.kind === "choose") {
+        // A row for each choice, its click the answer (the plugs' check's "Which way?")
+        card.append(element("div", {class: "choices"}, ...step.choices.map((choice) =>
+            jobButton(choice.label, "ghost", () => act.answer(choice.answer)))));
     }
     for (const row of step.rows) {
         card.append(row.bold ? element("h3", {class: "fields-title"}, row.label) : line(row.label, row.value));

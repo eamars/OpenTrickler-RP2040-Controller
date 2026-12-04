@@ -1310,9 +1310,8 @@ static bool gate_fitted(void) {
 }
 
 
-static void act_gate_walk(const menu_row_t *row) {
-    (void) row;
-    gate_walk_start_result_t result = gate_walk_request_start(NULL, ACTIVITY_BY_BUTTON);
+static void gate_walk_start(const char *part) {
+    gate_walk_start_result_t result = gate_walk_request_start(part, ACTIVITY_BY_BUTTON);
     if (result == GATE_WALK_START_OFF) {
         push_message("Not fitted", "Turn on Fitted", "first");
     }
@@ -1322,6 +1321,19 @@ static void act_gate_walk(const menu_row_t *row) {
     else if (result == GATE_WALK_START_BUSY) {
         push_message("Not now", "A job runs", NULL);
     }
+}
+
+
+static void act_gate_walk(const menu_row_t *row) {
+    (void) row;
+    gate_walk_start("walk");
+}
+
+
+// The plugs' check (ADR-020, gate 5): the same job's other part
+static void act_gate_check(const menu_row_t *row) {
+    (void) row;
+    gate_walk_start("check");
 }
 
 
@@ -1464,6 +1476,7 @@ static const menu_page_t page_display = {.id = "settings/display", .title = "Dis
 static const menu_row_t rows_gate[] = {
     {.kind = ROW_TOGGLE, .value = value_setting_toggle, .act = act_toggle, .path = "settings/gate", .name = "enable"},
     {.label = "Set up", .kind = ROW_ACTION, .act = act_gate_walk, .shown = gate_fitted, .opens = true},
+    {.label = "Check plugs", .kind = ROW_ACTION, .act = act_gate_check, .shown = gate_fitted, .opens = true},
     {.label = "Shutters", .kind = ROW_ACTION, .value = value_gate, .act = act_gate},
     {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_close_position",
      .stepped = gate_show_end},
@@ -2284,6 +2297,27 @@ static void steps_key(frame_t *frame, const job_desc_t *job, menu_key_t key) {
     }
     if (step != NULL && step->kind == JOB_STEP_CONTROL) {
         steps_control_key(frame, job, step, key);
+        return;
+    }
+    if (step != NULL && step->kind == JOB_STEP_CHOOSE) {
+        // A list: the knob from the title (Back) down its rows, a click the focused row's answer, or Back's
+        int rows = 0;
+        while (step->choices[rows].label != NULL) {
+            rows += 1;
+        }
+        if (key == MENU_KEY_NEXT) {
+            frame->focus = (int8_t) (frame->focus < rows - 1 ? frame->focus + 1 : rows - 1);
+        }
+        else if (key == MENU_KEY_PREV) {
+            frame->focus = (int8_t) (frame->focus > -1 ? frame->focus - 1 : -1);
+        }
+        else if (key == MENU_KEY_ENTER && frame->focus >= 0) {
+            char why[128];
+            job->answer(step->choices[frame->focus].answer, ACTIVITY_BY_BUTTON, why, sizeof(why));
+        }
+        else if (key == MENU_KEY_ENTER) {
+            activity_request_stop(job->activity, ACTIVITY_BY_BUTTON);
+        }
         return;
     }
     if (step != NULL && step->kind == JOB_STEP_ADJUST) {
@@ -3302,6 +3336,16 @@ static void screen_steps(menu_screen_t *screen, frame_t *frame, const job_desc_t
             snprintf(screen->softkey_right, MENU_TEXT, "%s", step->key != NULL ? step->key : "");
             return;
         }
+        case JOB_STEP_CHOOSE:
+            // As a choice's page: a row for each, the focus from the first; Back the way out
+            screen->kind = MENU_SCREEN_LIST;
+            screen->title_back = true;
+            for (const job_choice_t *choice = step->choices; choice->label != NULL; choice += 1) {
+                screen_row(screen, choice->label, "", false);
+            }
+            screen->focus = frame->focus;
+            screen->softkey_left[0] = '\0';
+            return;
         case JOB_STEP_RESULT: {
             screen->kind = MENU_SCREEN_NOTES;
             screen->title_back = true;

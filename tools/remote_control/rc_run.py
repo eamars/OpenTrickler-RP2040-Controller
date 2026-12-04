@@ -2578,9 +2578,20 @@ class Session:
 
         # The gate set up by watching it (ADR-020, gate 4), where the build carries a gate. Fitted: the walk started
         # and stopped at its first step, where the servos are only let go: no shutter moves (a real gate's ends may not
-        # be known; a move is the owner's word). Not fitted: its start refused. Each other action refused there
+        # be known; a move is the owner's word). Not fitted: its start refused. Each other action refused there.
+        # The plugs' check (gate 5) the same, its first step too only letting go
         if unit.action("POST", "gate/walk/start") is not None:
+            expect("POST", "gate/walk/start", {"part": "tour"}, 400, "not_a_choice")
             if unit.read("settings/gate")["enable"]:
+                expect("POST", "gate/walk/start", {"part": "check"}, 202)
+                if not unit.read("gate/walk/view")["running"]:
+                    self.fail("api_check: gate/walk/view: not running straight after its start's 202")
+                wait_event("gate_walk", "started", by="api", part="check")
+                wait_state("gate/walk", ("running",))
+                expect("POST", "gate/walk/answer", {"answer": "closed"}, 409, "not_now")
+                expect("POST", "gate/walk/stop", {}, 202)
+                wait_event("gate_walk", "stopped", by="api", reason="stopped")
+                wait_state("gate/walk", ("idle",))
                 expect("POST", "gate/walk/start", {}, 202)
                 wait_event("gate_walk", "started", by="api", part="walk")
                 wait_state("gate/walk", ("running",))
@@ -2593,6 +2604,7 @@ class Session:
                 wait_state("gate/walk", ("idle",))
             else:
                 expect("POST", "gate/walk/start", {}, 409, "gate_disabled")
+                expect("POST", "gate/walk/start", {"part": "check"}, 409, "gate_disabled")
                 expect("POST", "gate/walk/answer", {"answer": "continue"}, 409, "not_running")
                 expect("POST", "gate/walk/move", {"to": 50}, 409, "not_now")
                 expect("POST", "gate/walk/stop", {}, 200)

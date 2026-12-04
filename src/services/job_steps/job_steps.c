@@ -79,7 +79,15 @@ bool job_steps_line(const job_step_t *step, int idx, const char *text, char *out
 
 
 bool job_steps_is_answer(const job_step_t *step, const char *word) {
-    return step != NULL && step->answer != NULL && word != NULL && strcmp(step->answer, word) == 0;
+    if (step == NULL || word == NULL) {
+        return false;
+    }
+    for (const job_choice_t *choice = step->choices; choice != NULL && choice->label != NULL; choice += 1) {
+        if (strcmp(choice->answer, word) == 0) {
+            return true;
+        }
+    }
+    return step->answer != NULL && strcmp(step->answer, word) == 0;
 }
 
 

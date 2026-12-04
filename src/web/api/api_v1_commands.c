@@ -754,11 +754,13 @@ static void write_words_or_null(char *out, size_t room, size_t *len, const char 
 
 
 static void write_job_view(char *out, size_t room, size_t *len, const job_desc_t *job) {
-    static const char *const kinds[] = {"ask", "wait", "adjust", "result", "control"};
+    static const char *const kinds[] = {"ask", "wait", "adjust", "result", "control", "choose"};
     job_view_t view;
     job->view(&view);
     const job_step_t *step = view.step;
-    bool running = activity_get() == job->activity;
+    // Running from the start's 202 on: a client following the view sees its start taken, at no step yet
+    activity_t asked;
+    bool running = activity_get() == job->activity || (activity_start_pending(&asked) && asked == job->activity);
     http_json_raw(out, room, len, "{\"running\":");
     http_json_bool(out, room, len, running);
     http_json_raw(out, room, len, ",\"part\":");
@@ -853,6 +855,22 @@ static void write_job_view(char *out, size_t room, size_t *len, const job_desc_t
             http_json_string(out, room, len, step->fields[idx]);
         }
         http_json_raw(out, room, len, "]}");
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    // A choose step's rows, each its words and the answer it sends
+    http_json_raw(out, room, len, ",\"choices\":");
+    if (step->choices != NULL) {
+        http_json_raw(out, room, len, "[");
+        for (const job_choice_t *choice = step->choices; choice->label != NULL; choice += 1) {
+            http_json_raw(out, room, len, choice == step->choices ? "{\"label\":" : ",{\"label\":");
+            http_json_string(out, room, len, choice->label);
+            http_json_raw(out, room, len, ",\"answer\":");
+            http_json_string(out, room, len, choice->answer);
+            http_json_raw(out, room, len, "}");
+        }
+        http_json_raw(out, room, len, "]");
     }
     else {
         http_json_raw(out, room, len, "null");
@@ -2613,7 +2631,7 @@ static void api_v1_get_gate_walk(const http_server_request_t *request, http_serv
 }
 
 
-// POST /api/v1/gate/walk/start: {} or {"part": "walk"}
+// POST /api/v1/gate/walk/start: {} or {"part": "walk"}, or {"part": "check"}: the plugs' check (gate 5)
 static void api_v1_gate_walk_start(const http_server_request_t *request, http_server_reply_t *reply) {
     static const char *const allowed[] = {"part"};
     http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
@@ -2625,7 +2643,7 @@ static void api_v1_gate_walk_start(const http_server_request_t *request, http_se
     char part[16] = "walk";
     if (member != NULL && (!http_json_string_value(member, part, sizeof(part)) ||
                            job_steps_flow(&gate_walk_job, part) == NULL)) {
-        api_error(reply, 400, "not_a_choice", "part", "part is walk", NULL);
+        api_error(reply, 400, "not_a_choice", "part", "part is walk or check", NULL);
         return;
     }
     switch (gate_walk_request_start(part, ACTIVITY_BY_API)) {
@@ -2726,12 +2744,14 @@ static const char *const api_v1_schema_gate_actions[] = {
     "\"about\":\"moves the servo gate; 409 gate_disabled when it is off in settings/gate, 409 busy while it is set "
     "up\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/start\",\"fields\":[{\"name\":\"part\",\"type\":"
-    "\"choice\",\"choices\":[{\"value\":\"walk\"}],\"required\":false}],\"refused_while\":\"a_job_runs\","
-    "\"kind\":\"job\",\"about\":\"sets the gate up by watching it (ADR-020): the servos let go first; 409 "
+    "\"choice\",\"choices\":[{\"value\":\"walk\"},{\"value\":\"check\"}],\"required\":false}],"
+    "\"refused_while\":\"a_job_runs\",\"kind\":\"job\",\"about\":\"sets the gate up by watching it (ADR-020): "
+    "walk, the four ends and the speeds; check, whether the plugs match the ends stored. The servos let go first; 409 "
     "gate_disabled while it is not fitted\",\"example\":{\"part\":\"walk\"}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/answer\",\"fields\":[{\"name\":\"answer\",\"type\":"
     "\"choice\",\"choices\":[{\"value\":\"continue\"},{\"value\":\"keep\"},{\"value\":\"try\"},{\"value\":"
-    "\"save\"}],\"required\":true}],\"refused_while\":\"never\",\"kind\":\"job\",\"about\":\"the person's "
+    "\"save\"},{\"value\":\"closed\"},{\"value\":\"opened\"},{\"value\":\"differ\"},{\"value\":\"done\"},"
+    "{\"value\":\"swap\"},{\"value\":\"set_up\"}],\"required\":true}],\"refused_while\":\"never\",\"kind\":\"job\",\"about\":\"the person's "
     "answer at its step, as its view says it: 409 not_now at another\",\"example\":{\"answer\":\"keep\"}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/move\",\"fields\":[{\"name\":\"to\",\"type\":"
     "\"number\",\"min\":0,\"max\":100,\"required\":false},{\"name\":\"steps\",\"type\":\"integer\","
@@ -2750,7 +2770,11 @@ static const char *const api_v1_schema_gate_states[] = {
     "then continue\"},{\"value\":\"shutter0_close\"},{\"value\":\"shutter0_open\"},{\"value\":"
     "\"shutter1_close\"},{\"value\":\"shutter1_open\",\"about\":\"an end: its shutter moved (POST move), "
     "then keep\"},{\"value\":\"speeds\",\"about\":\"the gate tried at settings/gate's speeds: try, then "
-    "save\"}]",
+    "save\"},{\"value\":\"moving\",\"about\":\"the check: both shutters a little toward closed, then let "
+    "go\"},{\"value\":\"which\",\"about\":\"the check: closed, opened or differ, as the person saw them "
+    "go\"},{\"value\":\"match\",\"about\":\"the plugs match the ends stored: done\"},{\"value\":"
+    "\"swapped\",\"about\":\"swap: each shutter's ends given to the other and stored, then checked again\"},"
+    "{\"value\":\"differ\",\"about\":\"set_up: on into the walk, which finds all four ends\"}]",
 };
 
 
@@ -2821,10 +2845,11 @@ static const char *const api_v1_schema_events[] = {
     "\"about\":\"reason: finished, stopped, failed, fault\"}",
     "{\"source\":\"gate_walk\",\"kind\":\"started\",\"carries\":[\"part\",\"by\"],\"about\":\"the gate set up by "
     "watching it (ADR-020), where the build carries a gate\"}",
-    "{\"source\":\"gate_walk\",\"kind\":\"stored\",\"carries\":[\"part\"],\"about\":\"settings/gate stored at its "
-    "Save\"}",
+    "{\"source\":\"gate_walk\",\"kind\":\"stored\",\"carries\":[\"part\"],\"about\":\"settings/gate stored at the walk's "
+    "Save, or the ends swapped at the check's Swap\"}",
     "{\"source\":\"gate_walk\",\"kind\":\"stopped\",\"carries\":[\"part\",\"by\",\"reason\"],\"about\":\"reason: "
-    "finished (saved), stopped (what it wrote put back)\"}",
+    "finished (saved, or the check ended), stopped (what the walk wrote put back), failed (its settings not "
+    "copied)\"}",
     "{\"source\":\"motors\",\"kind\":\"fault\",\"carries\":[\"motor\",\"fault\"],\"about\":\"a driver's fault "
     "appeared; motor: coarse, fine; fault: as the driver states\"}",
     "{\"source\":\"motors\",\"kind\":\"cleared\",\"carries\":[\"motor\",\"fault\"],\"about\":\"fault: the one that "

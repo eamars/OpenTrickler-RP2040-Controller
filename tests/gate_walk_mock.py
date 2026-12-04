@@ -7,8 +7,10 @@ against it by `host_test.py`); its replies have the unit's shape (api_v1.md, the
 - `GET /api/v1/gate/walk`: `state` (idle, starting, running: the stand-in begins at once), `part`, `step`, `by`, `positions` (each shutter's position now,
   null while the servos are let go), `trying` (`{"round", "of"}` while the gate opens and closes, else null);
 - `GET /api/v1/gate/walk/view`: the step as the screen shows it;
-- `POST /api/v1/gate/walk/start` `{}` or `{"part": "walk"}`: refused while the gate is not fitted, and while a job runs;
-- `POST /api/v1/gate/walk/answer` `{"answer": "continue"|"keep"|"try"|"save"}`, the step's own;
+- `POST /api/v1/gate/walk/start` `{}` or `{"part": "walk"|"check"}`: refused while the gate is not fitted, and while a
+  job runs. The check (gate 5): both shutters a little toward closed, then "which way?"; Swap exchanges the stored ends;
+- `POST /api/v1/gate/walk/answer` `{"answer": ...}`, the step's own (`continue`, `keep`, `try`, `save`; the check's
+  `closed`, `opened`, `differ`, `done`, `swap`, `set_up`);
 - `POST /api/v1/gate/walk/move` `{"to"}` (the web's slider) or `{"steps"}` (its − and +, the knob's detents): the
   moving shutter asked to a position, which it follows at FOLLOW_PER_S, so a drag never snaps it;
 - `POST /api/v1/gate/walk/stop`: the settings it wrote put back as it found them, the servos let go where they are.
@@ -33,7 +35,9 @@ DETENT = 0.5                        # GATE_WALK_DETENT
 FOLLOW_PER_S = 25.0                 # GATE_FOLLOW_PER_S: the whole travel in 4 s
 TRY_ROUNDS = 3                      # GATE_WALK_TRY_ROUNDS
 TRY_HOLD_S = 0.5                    # GATE_WALK_TRY_HOLD_MS
-STEP_NAMES = [step["name"] for step in STEPS["flows"][0]["steps"]]
+FLOWS = {flow["name"]: flow for flow in STEPS["flows"]}
+STEP_NAMES = [step["name"] for step in FLOWS["walk"]["steps"]]
+CHECK_MOVE_S = 1.5                  # the check's move and its hold before the servos are let go
 
 
 def error(code, message):
@@ -111,6 +115,8 @@ class GateWalkMock:
                 at, to = job["positions"][shutter], job["targets"][shutter]
                 reach = FOLLOW_PER_S * elapsed if job["follow"] else abs(to - at)
                 job["positions"][shutter] = to if abs(to - at) <= reach else at + reach * (1 if to > at else -1)
+        if job["part"] == "check" and job["step"] == "moving" and now - job["since_ms"] >= CHECK_MOVE_S * 1000:
+            job.update(step="which", positions=None)       # let go: the person says which way they went
         if job["trying"]:
             rounds = (now - job["try_ms"]) / 1000.0 / (2 * TRY_HOLD_S + 2 * self.travel_s())
             job["round"] = int(rounds) + 1
@@ -125,7 +131,11 @@ class GateWalkMock:
 
     def end_shutter(self):
         step = self.job["step"]
-        return ENDS.index(step) // 2 if step in ENDS else None
+        return ENDS.index(step) // 2 if step in ENDS and self.job["part"] == "walk" else None
+
+    def middles(self):
+        values = self.settings()
+        return [(values[f"shutter{s}_close_position"] + values[f"shutter{s}_open_position"]) / 2 for s in (0, 1)]
 
     # --- the replies
 
@@ -134,7 +144,7 @@ class GateWalkMock:
         self.move_on()
         job = self.job or {}
         positions = job.get("positions")
-        return {"state": "running" if self.job else "idle", "part": "walk" if self.job else None,
+        return {"state": "running" if self.job else "idle", "part": job.get("part"),
                 "step": job.get("step"), "by": "api" if self.job else None,
                 "positions": [round(p, 1) for p in positions] if positions is not None else None,
                 "trying": {"round": job["round"], "of": TRY_ROUNDS} if job.get("trying") else None}
@@ -145,11 +155,11 @@ class GateWalkMock:
         job = self.job
         if job is None:
             return {"running": False, "part": None, "of": None, "step": None}
-        step = next(step for step in STEPS["flows"][0]["steps"] if step["name"] == job["step"])
+        step = next(step for step in FLOWS[job["part"]]["steps"] if step["name"] == job["step"])
         shutter = self.end_shutter()
         figure = f"{job['positions'][shutter]:.1f}" if shutter is not None else None
         value = f"{job['round']} of {TRY_ROUNDS}" if job["step"] == "speeds" and job.get("trying") else None
-        return {"running": True, "part": "walk", "of": None, "step": {
+        return {"running": True, "part": job["part"], "of": None, "step": {
             "name": step["name"], "kind": step["kind"], "title": step["title"] or STEPS["title"],
             "lines": step["lines"], "figure": figure, "unit": "%" if shutter is not None else None, "rows": [],
             "note": None, "out": step["out"], "key": step["key"], "answer": step["answer"], "help": step["help"],
@@ -157,6 +167,7 @@ class GateWalkMock:
             "action": {"label": step["action"], "answer": step["action_answer"], "value": value}
             if step["action"] else None,
             "settings": {"path": f"/api/v1/{step['path']}", "fields": step["fields"]} if step["path"] else None,
+            "choices": step["choices"] or None,
             "discard": STEPS["discard"] if step["out_asks"] else None}}
 
     def get(self, path):
@@ -174,22 +185,22 @@ class GateWalkMock:
         if method != "POST":
             return 405, error("method_not_allowed", "not on this path")
         if path == f"{PATH}/start":
-            if body.get("part", "walk") != "walk":
-                return 400, error("not_a_choice", "part is walk")
+            if body.get("part", "walk") not in FLOWS:
+                return 400, error("not_a_choice", "part is walk or check")
             if not self.settings()["enable"]:
                 return 409, error("gate_disabled", "the gate is off in its settings: turn on enable first")
             if self.job is not None or self.busy():
                 return 409, error("busy", "another job runs, a start is asked already, or a person has a screen open "
                                           "at the unit")
-            self.job = {"step": "by_hand", "positions": None, "targets": [0.0, 0.0], "follow": False,
+            self.job = {"part": body.get("part", "walk"), "step": "by_hand", "since_ms": self.now_ms(), "positions": None, "targets": [0.0, 0.0], "follow": False,
                         "moved_ms": self.now_ms(), "trying": False, "round": 0,
                         "found": {name: value for name, value in self.settings().items() if name != "saved"}}
             return 202, self.reply()
         if path == f"{PATH}/stop":
             stopped = self.job is not None
-            if stopped:
+            if stopped and self.job["part"] == "walk":
                 self.write_settings(self.job["found"])          # put back as found, the servos let go where they are
-                self.job = None
+            self.job = None                                     # a check's swap was stored: nothing to put back
             return (202 if stopped else 200), self.reply()
         if self.job is None:
             return 409, error("not_running", "the gate is not being set up: start it first")
@@ -207,9 +218,11 @@ class GateWalkMock:
             return 200, self.reply()
         if path == f"{PATH}/answer":
             answer = body.get("answer")
-            step = next(step for step in STEPS["flows"][0]["steps"] if step["name"] == job["step"])
-            if answer not in (step["answer"], step["action_answer"]):
+            step = next(step for step in FLOWS[job["part"]]["steps"] if step["name"] == job["step"])
+            if answer not in (step["answer"], step["action_answer"], *(c["answer"] for c in step["choices"])):
                 return 409, error("not_now", "not an answer at this step: read its view")
+            if job["part"] == "check":
+                return self.check_answer(answer)
             if job["step"] == "by_hand":
                 # The first pulse at the middle of each shutter's ends: set at once, no follow
                 values = self.settings()
@@ -231,3 +244,26 @@ class GateWalkMock:
                 job.update(trying=True, try_ms=self.now_ms(), round=1)
             return 200, self.reply()
         return 405, error("method_not_allowed", "not on this path")
+
+    def check_answer(self, answer):
+        """The plugs' check moved on by an answer, as gate_walk.c's check() does."""
+        job = self.job
+        if answer == "continue":
+            middles = self.middles()
+            closed = [self.settings()[f"shutter{s}_close_position"] for s in (0, 1)]
+            job.update(step="moving", since_ms=self.now_ms(), positions=list(middles), follow=True,
+                       targets=[m + (c - m) * 0.25 for m, c in zip(middles, closed)])
+        elif answer in ("closed", "opened", "differ"):
+            job["step"] = {"closed": "match", "opened": "swapped", "differ": "differ"}[answer]
+        elif answer == "swap":
+            values = self.settings()
+            self.write_settings({f"shutter{s}_{end}_position": values[f"shutter{1 - s}_{end}_position"]
+                                 for s in (0, 1) for end in ("close", "open")})
+            self.store()
+            job.update(step="by_hand", positions=None)
+        elif answer == "set_up":
+            job.update(part="walk", step="by_hand", positions=None,
+                       found={name: value for name, value in self.settings().items() if name != "saved"})
+        else:
+            self.job = None                                  # done
+        return 200, self.reply()

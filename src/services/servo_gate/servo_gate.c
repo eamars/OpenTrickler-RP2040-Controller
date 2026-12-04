@@ -7,6 +7,7 @@
 #include <queue.h>
 #include <semphr.h>
 #include <task.h>
+#include "activity.h"
 #include "configuration.h"
 #include "eeprom.h"
 #include "common.h"
@@ -41,6 +42,12 @@ typedef struct {
 } command_t;
 
 #define COMMAND_QUEUE_LENGTH 8
+
+// No stall outlasts its move outside a job (ADR-020, gate 5; the owner: "After each move"): once a move has ended and
+// this long has passed with no other, both servos are let go, unless a job holds the gate (a charge, a purge, the
+// walk), which is asked again as often until it ends. Let go, a shutter stays where its gears hold it, and the next
+// move ramps from the pulse it last held
+#define REST_AFTER_MS 500
 #define FOLLOW_SHARE_PER_TICK (GATE_FOLLOW_PER_S / 100.0f * PULSE_RANGE * (float) portTICK_PERIOD_MS / 1000.0f)
 
 typedef struct {
@@ -136,6 +143,13 @@ static void send_held(void) {
         width[shutter] = servo_gate.let_go || isnan(share) ? 0 : (uint16_t) (_pwm_full_scale_level * share);
     }
     chip_servo_set(width[1], width[0]);
+    // Said on the console as the pulses go on and off, so the rest after a move is seen (ADR-020, gate 5)
+    static bool was_on = false;
+    bool on = width[0] != 0 || width[1] != 0;
+    if (on != was_on) {
+        was_on = on;
+        puts(on ? "Servo gate: pulses on" : "Servo gate: pulses off, the servos let go");
+    }
 }
 
 
@@ -208,16 +222,44 @@ static void finished(uint32_t seq) {
 }
 
 
+// Whether a pulse is sent now: a shutter's held, and not let go
+static bool pulsing(void) {
+    return !servo_gate.let_go && (!isnan(servo_gate.held[0]) || !isnan(servo_gate.held[1]));
+}
+
+
 static void servo_gate_control_task(void *p) {
     (void)p;
     // A shutter followed toward a position, a tick at a time; -1 when none
     int following = -1;
     float follow_to = 0.0f;
     uint32_t follow_seq = 0;
+    // When the last move ended: the rest is due REST_AFTER_MS after it
+    TickType_t moved_at = xTaskGetTickCount();
 
     while (true) {
         command_t command;
-        bool got = xQueueReceive(servo_gate.control_queue, &command, following >= 0 ? 1 : portMAX_DELAY) == pdTRUE;
+        TickType_t wait = portMAX_DELAY;
+        if (following >= 0) {
+            wait = 1;
+        }
+        else if (pulsing()) {
+            TickType_t since = xTaskGetTickCount() - moved_at;
+            TickType_t rest = pdMS_TO_TICKS(REST_AFTER_MS);
+            wait = since >= rest ? 0 : rest - since;
+        }
+        bool got = xQueueReceive(servo_gate.control_queue, &command, wait) == pdTRUE;
+        if (!got && following < 0) {
+            // The move has had its time: let go, unless a job holds the gate, asked again after as long
+            if (activity_is_job(activity_get())) {
+                moved_at = xTaskGetTickCount();
+            }
+            else if (pulsing()) {
+                servo_gate.let_go = true;
+                send_held();
+            }
+            continue;
+        }
         if (got && command.kind == COMMAND_SHUTTER) {
             // Taking the place of one under way: a slider dragged, a knob turned on
             if (following >= 0 && following != command.shutter) {
@@ -261,6 +303,7 @@ static void servo_gate_control_task(void *p) {
                     break;
             }
             finished(command.seq);
+            moved_at = xTaskGetTickCount();
             continue;
         }
         if (following >= 0) {
@@ -271,6 +314,7 @@ static void servo_gate_control_task(void *p) {
                 send_held();
                 finished(follow_seq);
                 following = -1;
+                moved_at = xTaskGetTickCount();
             }
             else {
                 hold(following, now + (step > 0.0f ? FOLLOW_SHARE_PER_TICK : -FOLLOW_SHARE_PER_TICK));

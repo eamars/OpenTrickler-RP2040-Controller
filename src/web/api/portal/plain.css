@@ -478,7 +478,9 @@ html:has(.sheet.wizard[open]) { overflow: hidden; }     /* the page under it nev
 .wizard .step-card .status::before { content: none; }
 .wizard .step-card .field-help, .wizard .step-card .step-lines { font-size: 1rem; }  /* read, not small print */
 .wizard .step-card .field.inline { text-align: left; }    /* a record's name and value, as in its card */
-.wizard .step-card .fields { text-align: left; }          /* a step's settings, as in their form (the walk's speeds) */
+.wizard .step-card .fields { text-align: left; }
+.wizard .step-card .choices { display: grid; gap: 8px; }    /* a choose step's rows, each a key of its own */
+.wizard .step-card .choices > button { min-height: var(--job-key); }          /* a step's settings, as in their form (the walk's speeds) */
 .wizard .step-card .pair { margin-top: auto; padding: 12px 0 0; }
 .wizard .step-card .pair > button { min-height: var(--job-key); }  /* a lone Cancel as tall as a pair's keys */
 .wizard .step-card .figure-line { align-self: center; }   /* its own width, the unit beside it within the sheet */
