@@ -84,7 +84,7 @@ Branch `adr020_gate2`, from main. Nothing touched a unit (the owner's word of th
 - the page as served holds no comment; its `https` addresses the same set as before;
 - on the stand-in (`tests/web_test.py`), the same actions on the minified page and on main's, each judged by what the stand-in held after it: a charge setting written (`saved: false`), Store (`saved: true`), the cup's calibration started (`running`, its sheet open) and cancelled (`idle`), the Unit page's facts; the two the same, no script error. On the minified page a charge with a target: the cup's question, then `charging`, Stop, `idle`. Every page opens by its address.
 
-**Left for the gate:** the unit serving the page (the portal opened from a unit, a charge started and stopped from it), at the bench, with the owner's word. Then the gate's PR.
+**At the bench, 2026-12-04** (the owner: "Bench is ready"): the gate's image on the Pico W (939.9 KB) and on the ESP32-S3-Pico, each flashed and serving the page, 32,693 and 32,642 bytes gzipped (the version's words differ). Opened from each unit: the Trickler, the Loads, the Powders, the Settings and a settings form (Charge), the Unit; a charge started from the page on the simulated scale (its cup question answered), poured, and stopped from the page. No script error on either. Each unit's settings compared with a copy taken before: the same.
 
 ## 2026-12-04: gate 3's design drafted
 
