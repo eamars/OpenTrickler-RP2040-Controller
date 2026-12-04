@@ -1,6 +1,6 @@
 # ADR-020: the owner's test of a real gate
 
-For the ESP32-S3-Pico in the Pico 2 W's controller, which has the gate fitted (2026-12-04). It runs gate 5's image (`2.0.1-54`), flashed and checked that afternoon with the gate off. Each line is one thing to see, and what passes. Whatever goes wrong, Back (or Cancel, or Stop) lets both servos go at once.
+For the ESP32-S3-Pico in the Pico 2 W's controller, which has the gate fitted (2026-12-04). It runs the ADR's final image (`2.0.1-59`, `61314d26`: gates 2 to 6), flashed and checked that afternoon with the gate off. Each line is one thing to see, and what passes. Whatever goes wrong, Back (or Cancel, or Stop) lets both servos go at once.
 
 ## Before it starts: what the unit will do with the ends it has
 
