@@ -68,6 +68,24 @@ Seven findings, D1 to D7, each with its fix and what it saves, are in the README
 
 The owner: "Approve." (the order of the gates, README). Gate 1's plan, the README, this file, the index's row, the mock-ups and their tool (`tools/ui_mock/gate_12864.py`), went to main as a change to the plans alone. The stand-in's walk (`src/web/api/portal/gate.js`, the shared job pieces in `settings.js`, the set-up's step in `setup.js`, `tests/gate_walk_mock.py` and its wiring in `tests/web_test.py`) stays on branch `adr020_gate1`, unmerged: in the portal it would go into the image. Gates 3 and 5 take it up from there, each piece on the code its gate leaves.
 
+## Gate 2, 2026-12-04: the portal's script built without its comments (D1)
+
+Branch `adr020_gate2`, from main. Nothing touched a unit (the owner's word of the day).
+
+**Built:** `scripts/web_build.py`'s `minify_js`, run on the joined script as `minify_css` is on the stylesheet. It reads the script once and leaves out its comments, each line's indent, trailing space and empty lines. Every string, template literal (its `${...}` read as code) and regular expression is copied as it is, and every line's end in code is kept, so no statement the language ends at a line changes. No name is shortened: the page still reads as its source, less its comments. Only the Python standard library, as before.
+
+**Measured:**
+- the script 155,842 bytes to 89,841 (24,679 gzipped); the page 171,419 bytes to 120,782; gzipped, as the unit serves it, 45,540 to 32,642: 12,898 bytes;
+- the Pico W's image 952.5 KB to 939.9 KB of its 1,016 KB slot (76.1 KB left); the Pico 2 W's 926.0 KB of 1,792 KB. Both built by their scripts, no error.
+
+**Checked:**
+- `node --check` on the script before and after: both parse;
+- each line of the built script is a line of the source, trimmed, less only a comment at its end, and no line of code is left out (a checker read both line by line: none differ);
+- the page as served holds no comment; its `https` addresses the same set as before;
+- on the stand-in (`tests/web_test.py`), the same actions on the minified page and on main's, each judged by what the stand-in held after it: a charge setting written (`saved: false`), Store (`saved: true`), the cup's calibration started (`running`, its sheet open) and cancelled (`idle`), the Unit page's facts; the two the same, no script error. On the minified page a charge with a target: the cup's question, then `charging`, Stop, `idle`. Every page opens by its address.
+
+**At the bench, 2026-12-04** (the owner: "Bench is ready"): the gate's image on the Pico W (939.9 KB) and on the ESP32-S3-Pico, each flashed and serving the page, 32,693 and 32,642 bytes gzipped (the version's words differ). Opened from each unit: the Trickler, the Loads, the Powders, the Settings and a settings form (Charge), the Unit; a charge started from the page on the simulated scale (its cup question answered), poured, and stopped from the page. No script error on either. Each unit's settings compared with a copy taken before: the same.
+
 ## 2026-12-04: gate 3's design drafted
 
 At the owner's word: "Yes, draft it". Read in the code at `6096688e`, nothing changed, no unit. The calibration's steps are said in three places: `calibration.c` (which answer each step takes), the menu (`screen_calibration`, `calibration_answer_label`, `calibration_left_label`, `calibration_key`) and the web (`jobCard`), the web in words of its own; its result's lines twice, labelled differently; its result's scroll by code of its own beside the notes pages'. `GET /api/v1/calibration` is described in api_v1.md and not in the assistant's guide. The design is in the README, "Gate 3's design": a job's steps as a table in its module, four kinds of step the 12864 already draws, one view that the menu, the API (`view`, every field kept) and the web read, the jobs' list for the strip, one discard dialog. The one visible change, the web's calibration in the screen's words, is for the owner's word.
