@@ -212,7 +212,7 @@ onUnit("event", (event) => {
     }
 });
 
-onUnit("afresh", () => watchJobs());
+onUnit("afresh", () => readJobs().then(watchJobs));
 
 // One watch at a time: a unit slow to answer (a download runs) is not asked again before it has answered
 let watching = false;
@@ -251,10 +251,8 @@ async function watchJobs() {
 
 // --- The job's strip, on every page that is not the job's
 
-const STRIP_JOBS = {
-    charge: {word: "Charging", page: "trickler", stop: "/api/v1/charge/stop"},
-    purge: {word: "Purging", page: "trickler", stop: "/api/v1/purge/stop"},
-};
+// The page a job without steps is shown on; a job with steps is shown in its sheet, over any page
+const STRIP_PAGES = {charge: "trickler", purge: "trickler"};
 
 function drawJobs() {
     const view = jobView(watched.update);
@@ -262,15 +260,21 @@ function drawJobs() {
     if (view !== null) {
         strip = {word: view.share === null ? view.word : `${view.word} · ${Math.floor(view.share * 100)} %`, page: "unit",
                  stop: view.stop ? "/api/v1/update/stop" : null};
-    } else if (STRIP_JOBS[watched.activity]) {
-        strip = STRIP_JOBS[watched.activity];
+    } else if (jobOf(watched.activity)) {
+        const job = jobOf(watched.activity);
+        strip = {word: job.word, page: STRIP_PAGES[watched.activity] || null, stop: `${job.path}/stop`,
+                 open: job.steps ? () => followSteps(job) : null};
     }
     const shown = strip !== null && strip.page !== pageShown;
     $("strip").hidden = !shown;
     document.body.classList.toggle("strip-on", shown);
     if (shown) {
         $("strip-word").textContent = strip.word;
-        $("strip-go").href = `#${strip.page}`;
+        $("strip-go").href = strip.page !== null ? `#${strip.page}` : "#";
+        $("strip-go").onclick = strip.open ? (event) => {
+            event.preventDefault();
+            strip.open();
+        } : null;
         $("strip-stop").hidden = strip.stop === null;
         $("strip-stop").onclick = async () => {
             const reply = await api("POST", strip.stop, {});

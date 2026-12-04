@@ -20,6 +20,7 @@ typedef enum {
     ACTIVITY_VIEW,              // never set since ADR-010: kept so the API's v1 names stay as they were
     ACTIVITY_UPDATE,            // a firmware update (ADR-004): an image written into the free slot
     ACTIVITY_CALIBRATION,       // ADR-009 step 1: a part of the calibration (calibration.c)
+    ACTIVITY_GATE_WALK,         // ADR-020, gate 4: the servo gate set up by watching it (gate_walk.c)
 } activity_t;
 
 /*
@@ -111,6 +112,8 @@ activity_t activity_get(void);
 // A job runs: the charge, a cleanup, an update. A view is none; since ADR-010 nothing sets it (a job takes the
 // screen from any page), and it stays a name of the API's v1
 bool activity_job_runs(void);
+// Whether an activity is a job (a view is not)
+bool activity_is_job(activity_t activity);
 bool activity_in_throw(void);
 // "none", "charge", "purge", "view", "update", "calibration": the API's names (api_v1.md, `activity`)
 const char *activity_name(activity_t activity);

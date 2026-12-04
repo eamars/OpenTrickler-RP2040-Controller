@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "activity.h"
+#include "job_steps.h"
 
 /*
     The job task (ADR-010, gate 2): the charge, a cleanup and an update run here, not in the screen's task, so the
@@ -23,9 +24,10 @@ extern "C" {
 // Creates the job task. Before the menu's task
 bool jobs_init(void);
 
-// The start-up's wiring, before the job task runs: what runs for a job, which returns what the screen shows after
-// it (JOBS_EXIT_*). The job task names no job itself (ADR-006, gate 6)
-void jobs_register(activity_t job, uint8_t (*run)(void));
+// The start-up's wiring, before the job task runs: a job as its module describes it (job_steps.h), and what runs for
+// it, which returns what the screen shows after it (JOBS_EXIT_*). The job task names no job itself (ADR-006, gate 6).
+// False when it was not taken
+bool jobs_register(const job_desc_t *job, uint8_t (*run)(void));
 
 // The screen's task: begin a job in the job task. False when one runs already
 bool jobs_begin(activity_t job);

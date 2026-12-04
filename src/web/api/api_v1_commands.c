@@ -34,6 +34,7 @@
 #include "profile.h"
 #include "scale.h"
 #include "gate.h"
+#include "gate_walk.h"
 #include "settings.h"
 #include "eeprom.h"
 #include "update.h"
@@ -729,7 +730,189 @@ static void api_v1_calibration_start(const http_server_request_t *request, http_
 }
 
 
-// POST /api/v1/calibration/answer: {"answer": "next"|"full"|"keep"|"done"|"go_on"}
+/*
+ * A job's step as the screen shows it (ADR-020, gate 3; job_steps.h): GET <the job's path>/view, the same for every
+ * job with steps. Whether it runs, its part and what the part is of (a powder's id), and the step: its kind, its words
+ * with the job's values put in, its keys, and at a result its lines and the job's discard question
+ */
+static const job_desc_t *api_job_at(const char *path, const char *tail) {
+    for (size_t idx = 0; job_steps_at(idx) != NULL; idx += 1) {
+        const job_desc_t *job = job_steps_at(idx);
+        size_t length = strlen(job->path);
+        if (job_steps_has_steps(job) && strncmp(path, job->path, length) == 0 && strcmp(path + length, tail) == 0) {
+            return job;
+        }
+    }
+    return NULL;
+}
+
+
+// Words, or null for none or empty
+static void write_words_or_null(char *out, size_t room, size_t *len, const char *text) {
+    write_name_or_null(out, room, len, text != NULL && text[0] != '\0' ? text : NULL);
+}
+
+
+static void write_job_view(char *out, size_t room, size_t *len, const job_desc_t *job) {
+    static const char *const kinds[] = {"ask", "wait", "adjust", "result", "control", "choose"};
+    job_view_t view;
+    job->view(&view);
+    const job_step_t *step = view.step;
+    // Running from the start's 202 on: a client following the view sees its start taken, at no step yet
+    activity_t asked;
+    bool running = activity_get() == job->activity || (activity_start_pending(&asked) && asked == job->activity);
+    http_json_raw(out, room, len, "{\"running\":");
+    http_json_bool(out, room, len, running);
+    http_json_raw(out, room, len, ",\"part\":");
+    write_words_or_null(out, room, len, running ? view.part : NULL);
+    http_json_raw(out, room, len, ",\"of\":");
+    if (running && view.of >= 0) {
+        http_json_integer(out, room, len, view.of);
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    http_json_raw(out, room, len, ",\"step\":");
+    if (!running || step == NULL) {
+        http_json_raw(out, room, len, "null}");
+        return;
+    }
+    http_json_raw(out, room, len, "{\"name\":");
+    http_json_string(out, room, len, step->name);
+    http_json_raw(out, room, len, ",\"kind\":");
+    http_json_string(out, room, len, kinds[step->kind]);
+    http_json_raw(out, room, len, ",\"title\":");
+    http_json_string(out, room, len, job_steps_title(&view));
+    http_json_raw(out, room, len, ",\"lines\":[");
+    char line[JOB_VIEW_NOTE];
+    for (int idx = 0; job_steps_line(step, idx, view.text, line, sizeof(line)); idx += 1) {
+        if (idx > 0) {
+            http_json_raw(out, room, len, ",");
+        }
+        http_json_string(out, room, len, line);
+    }
+    http_json_raw(out, room, len, "],\"figure\":");
+    write_words_or_null(out, room, len, view.figure);
+    http_json_raw(out, room, len, ",\"unit\":");
+    write_words_or_null(out, room, len, view.unit);
+    http_json_raw(out, room, len, ",\"rows\":[");
+    for (uint8_t idx = 0; idx < view.row_count; idx += 1) {
+        http_json_raw(out, room, len, idx > 0 ? ",{\"label\":" : "{\"label\":");
+        http_json_string(out, room, len, view.row_label[idx]);
+        http_json_raw(out, room, len, ",\"value\":");
+        http_json_string(out, room, len, view.row_value[idx]);
+        http_json_raw(out, room, len, ",\"bold\":");
+        http_json_bool(out, room, len, view.row_bold[idx]);
+        http_json_raw(out, room, len, "}");
+    }
+    http_json_raw(out, room, len, "],\"note\":");
+    write_words_or_null(out, room, len, view.note);
+    http_json_raw(out, room, len, ",\"out\":");
+    write_words_or_null(out, room, len, step->out);
+    http_json_raw(out, room, len, ",\"key\":");
+    write_words_or_null(out, room, len, step->key);
+    http_json_raw(out, room, len, ",\"answer\":");
+    write_words_or_null(out, room, len, step->answer);
+    http_json_raw(out, room, len, ",\"help\":");
+    write_words_or_null(out, room, len, step->help);
+    // An adjust a client may set at once: its range and a detent (the walk's slider)
+    http_json_raw(out, room, len, ",\"range\":");
+    if (step->range_step > 0.0f) {
+        http_json_raw(out, room, len, "{\"min\":");
+        http_json_float(out, room, len, step->range_min);
+        http_json_raw(out, room, len, ",\"max\":");
+        http_json_float(out, room, len, step->range_max);
+        http_json_raw(out, room, len, ",\"step\":");
+        http_json_float(out, room, len, step->range_step);
+        http_json_raw(out, room, len, "}");
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    // A control's action, its value now, and the settings' fields it shows, by their resource's path
+    http_json_raw(out, room, len, ",\"action\":");
+    if (step->action != NULL) {
+        http_json_raw(out, room, len, "{\"label\":");
+        http_json_string(out, room, len, step->action);
+        http_json_raw(out, room, len, ",\"answer\":");
+        http_json_string(out, room, len, step->action_answer);
+        http_json_raw(out, room, len, ",\"value\":");
+        write_words_or_null(out, room, len, view.text);
+        http_json_raw(out, room, len, "}");
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    http_json_raw(out, room, len, ",\"settings\":");
+    if (step->path != NULL && step->fields != NULL) {
+        http_json_raw(out, room, len, "{\"path\":\"/api/v1/");
+        http_json_raw(out, room, len, step->path);
+        http_json_raw(out, room, len, "\",\"fields\":[");
+        for (int idx = 0; step->fields[idx] != NULL; idx += 1) {
+            if (idx > 0) {
+                http_json_raw(out, room, len, ",");
+            }
+            http_json_string(out, room, len, step->fields[idx]);
+        }
+        http_json_raw(out, room, len, "]}");
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    // A choose step's rows, each its words and the answer it sends
+    http_json_raw(out, room, len, ",\"choices\":");
+    if (step->choices != NULL) {
+        http_json_raw(out, room, len, "[");
+        for (const job_choice_t *choice = step->choices; choice->label != NULL; choice += 1) {
+            http_json_raw(out, room, len, choice == step->choices ? "{\"label\":" : ",{\"label\":");
+            http_json_string(out, room, len, choice->label);
+            http_json_raw(out, room, len, ",\"answer\":");
+            http_json_string(out, room, len, choice->answer);
+            http_json_raw(out, room, len, "}");
+        }
+        http_json_raw(out, room, len, "]");
+    }
+    else {
+        http_json_raw(out, room, len, "null");
+    }
+    http_json_raw(out, room, len, ",\"discard\":");
+    write_words_or_null(out, room, len, step->kind == JOB_STEP_RESULT || step->out_asks ? job->discard : NULL);
+    http_json_raw(out, room, len, "}}");
+}
+
+
+static void api_v1_get_job_view(const http_server_request_t *request, http_server_reply_t *reply) {
+    const job_desc_t *job = api_job_at(request->path, "/view");
+    if (job == NULL) {
+        http_server_reply_error(reply, 404, "not_found", "no such job");
+        return;
+    }
+    size_t room;
+    char *out = http_server_reply_buffer(reply, &room);
+    size_t len = 0;
+    write_job_view(out, room, &len, job);
+    api_send(reply, 200, room, len);
+}
+
+
+// Each job's view, at its path: the paths kept until a restart, as every route's
+static char job_view_paths[JOB_STEPS_MAX][48];
+
+static bool api_v1_job_routes(void) {
+    bool ok = true;
+    for (size_t idx = 0; idx < JOB_STEPS_MAX && job_steps_at(idx) != NULL; idx += 1) {
+        const job_desc_t *job = job_steps_at(idx);
+        if (job_steps_has_steps(job)) {
+            snprintf(job_view_paths[idx], sizeof(job_view_paths[idx]), "%s/view", job->path);
+            ok = ok && http_server_add_route(HTTP_SERVER_GET, job_view_paths[idx], api_v1_get_job_view);
+        }
+    }
+    return ok;
+}
+
+
+// POST /api/v1/calibration/answer: {"answer": "next"|"full"|"keep"|"done"|"go_on"|"save"}, the step's own answer
+// (calibration_steps.c); "save" at the result keeps what was found, as /save
 static void api_v1_calibration_answer(const http_server_request_t *request, http_server_reply_t *reply) {
     static const char *const allowed[] = {"answer"};
     http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
@@ -743,12 +926,16 @@ static void api_v1_calibration_answer(const http_server_request_t *request, http
         api_error(reply, 400, "wrong_type", "answer", "answer is a word, and is given", NULL);
         return;
     }
-    switch (calibration_answer(word, ACTIVITY_BY_API)) {
-        case CALIBRATION_ANSWER_OK:
+    char why[128];
+    switch (calibration_job.answer(word, ACTIVITY_BY_API, why, sizeof(why))) {
+        case JOB_ANSWER_OK:
             reply_calibration(reply, 200);
             return;
-        case CALIBRATION_ANSWER_NO_JOB:
+        case JOB_ANSWER_NO_JOB:
             api_error(reply, 409, "not_running", NULL, "no calibration runs: start a part first", NULL);
+            return;
+        case JOB_ANSWER_REFUSED:
+            api_error(reply, 409, "not_kept", NULL, why, NULL);
             return;
         default:
             api_error(reply, 409, "not_now", "answer", "not an answer at this step: read step", NULL);
@@ -1384,12 +1571,13 @@ static void api_v1_patch_gate(const http_server_request_t *request, http_server_
     }
     activity_lock();
     bool in_throw = activity_in_throw();
-    if (!in_throw) {
+    bool walking = activity_get() == ACTIVITY_GATE_WALK;
+    if (!in_throw && !walking) {
         gate_set_ratio((gate_ratio_t) ratio, false);
     }
     activity_unlock();
-    if (in_throw) {
-        api_busy(reply, "the gate is the throw's while one is under way");
+    if (in_throw || walking) {
+        api_busy(reply, walking ? "the gate is being set up" : "the gate is the throw's while one is under way");
         return;
     }
     reply_gate(reply, 200);
@@ -2230,7 +2418,9 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/stop\",\"fields\":[],\"refused_while\":\"never\","
     "\"about\":\"stops whatever job runs, or a start asked and not yet begun; never fails\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/start\",\"fields\":[{\"name\":\"part\",\"type\":"
-    "\"choice\",\"choices\":[\"cup\",\"scale\",\"powder\"],\"required\":true},{\"name\":\"profile\",\"type\":"
+    "\"choice\",\"choices\":["
+    "{\"value\":\"cup\"},{\"value\":\"scale\"},{\"value\":\"powder\"}],\"required\":true},"
+    "{\"name\":\"profile\",\"type\":"
     "\"integer\",\"about\":\"a powder's part: the profile calibrated, the powder in the hopper; without it, the one "
     "the charge uses\"}],\"refused_while\":\"a_job_runs\",\"about\":\"starts a part of the calibration (202), the "
     "empty cup on the scale first. 409 busy, 409 driver_fault, 409 no_scale (the stored make of scale is not in "
@@ -2238,7 +2428,9 @@ static const char *const api_v1_schema_actions[] = {
     "tubes\","
     "\"example\":{\"part\":\"powder\",\"profile\":2}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/answer\",\"fields\":[{\"name\":\"answer\","
-    "\"type\":\"choice\",\"choices\":[\"next\",\"full\",\"keep\",\"done\",\"go_on\"],\"required\":true}],"
+    "\"type\":\"choice\",\"choices\":["
+    "{\"value\":\"next\"},{\"value\":\"full\"},{\"value\":\"keep\"},{\"value\":\"done\"},"
+    "{\"value\":\"go_on\"}],\"required\":true}],"
     "\"refused_while\":\"never\",\"about\":\"the person's answer at a step: next at cup_on, full at fill, keep "
     "at keep, done at empty and failed, go_on at paused. 409 not_now at another step, 409 not_running\","
     "\"example\":{\"answer\":\"next\"}}",
@@ -2265,7 +2457,9 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/wifi/join\",\"fields\":[{\"name\":\"ssid\",\"type\":\"string\","
     "\"min_length\":1,\"max_length\":31,\"about\":\"the network's name\"},{\"name\":\"password\",\"type\":\"string\","
     "\"max_length\":63,\"about\":\"its key, 8 to 63 bytes with security; never sent back\"},{\"name\":\"auth\","
-    "\"type\":\"choice\",\"choices\":[\"open\",\"wpa_tkip\",\"wpa2_aes\",\"wpa2_mixed\"],\"about\":\"its security, as "
+    "\"type\":\"choice\",\"choices\":["
+    "{\"value\":\"open\"},{\"value\":\"wpa_tkip\"},{\"value\":\"wpa2_aes\"},"
+    "{\"value\":\"wpa2_mixed\"}],\"about\":\"its security, as "
     "the networks name it; wpa2_mixed without it\"}],\"refused_while\":\"never\",\"about\":\"the set-up's join (202, "
     "with GET /api/v1/network's reply, its station joining): the unit stays its own hotspot meanwhile, so the page "
     "that asked it reads the end in the station: joined (the network stored and in effect, no restart) or failed "
@@ -2273,7 +2467,9 @@ static const char *const api_v1_schema_actions[] = {
     "network, which a join would leave; 409 busy while a scan or a join runs\",\"example\":{\"ssid\":\"Smith home\","
     "\"password\":\"its password\",\"auth\":\"wpa2_mixed\"}}",
     "{\"method\":\"PATCH\",\"path\":\"/api/v1/setup\",\"fields\":[{\"name\":\"step\",\"type\":\"choice\","
-    "\"choices\":[\"wifi\",\"scale\",\"motors\",\"ready\"],\"about\":\"the step the page is on\"},{\"name\":\"network\","
+    "\"choices\":["
+    "{\"value\":\"wifi\"},{\"value\":\"scale\"},{\"value\":\"motors\"},{\"value\":\"gate\"},"
+    "{\"value\":\"ready\"}],\"about\":\"the step the page is on\"},{\"name\":\"network\","
     "\"type\":\"string\",\"max_length\":31,\"about\":\"on the Wi-Fi step, the network chosen, or null\"}],"
     "\"refused_while\":\"never\",\"about\":\"the set-up's step as the page goes on (200, GET /api/v1/setup's reply): "
     "the unit keeps it, so its screen shows the same stage and a page that lost the hotspot reads where it is; a "
@@ -2393,16 +2589,200 @@ static void api_v1_get_routes(const http_server_request_t *request, http_server_
 }
 
 
+// --- The gate set up by watching it (ADR-020, gate 4; gate_walk.h): a job, its routes the API's when a gate is
+// handed over. Its step in the screen's words is its view (GET /api/v1/gate/walk/view)
+
+static void reply_gate_walk(http_server_reply_t *reply, int status) {
+    gate_walk_status_t walk;
+    gate_walk_get_status(&walk);
+    size_t room;
+    char *out = http_server_reply_buffer(reply, &room);
+    size_t len = 0;
+    http_json_raw(out, room, &len, "{\"state\":");
+    http_json_string(out, room, &len, walk.running ? "running" : (walk.starting ? "starting" : "idle"));
+    http_json_raw(out, room, &len, ",\"part\":");
+    write_name_or_null(out, room, &len, walk.part);
+    http_json_raw(out, room, &len, ",\"step\":");
+    write_name_or_null(out, room, &len, walk.step);
+    http_json_raw(out, room, &len, ",\"by\":");
+    write_name_or_null(out, room, &len, walk.running ? activity_by_name(walk.by) : NULL);
+    http_json_raw(out, room, &len, ",\"positions\":");
+    if (walk.running && isfinite(walk.position[0]) && isfinite(walk.position[1])) {
+        http_json_raw(out, room, &len, "[");
+        http_json_float(out, room, &len, roundf(walk.position[0] * 10.0f) / 10.0f);
+        http_json_raw(out, room, &len, ",");
+        http_json_float(out, room, &len, roundf(walk.position[1] * 10.0f) / 10.0f);
+        http_json_raw(out, room, &len, "]");
+    }
+    else {
+        http_json_raw(out, room, &len, "null");
+    }
+    http_json_raw(out, room, &len, ",\"trying\":");
+    if (walk.trying > 0) {
+        http_json_raw(out, room, &len, "{\"round\":");
+        http_json_integer(out, room, &len, walk.trying);
+        http_json_raw(out, room, &len, ",\"of\":");
+        http_json_integer(out, room, &len, GATE_WALK_TRY_ROUNDS);
+        http_json_raw(out, room, &len, "}");
+    }
+    else {
+        http_json_raw(out, room, &len, "null");
+    }
+    http_json_raw(out, room, &len, "}");
+    api_send(reply, status, room, len);
+}
+
+
+static void api_v1_get_gate_walk(const http_server_request_t *request, http_server_reply_t *reply) {
+    (void) request;
+    reply_gate_walk(reply, 200);
+}
+
+
+// POST /api/v1/gate/walk/start: {} or {"part": "walk"}, or {"part": "check"}: the plugs' check (gate 5)
+static void api_v1_gate_walk_start(const http_server_request_t *request, http_server_reply_t *reply) {
+    static const char *const allowed[] = {"part"};
+    http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
+    size_t count;
+    if (!api_body(request, reply, members, &count) || !api_only(reply, members, count, allowed, 1)) {
+        return;
+    }
+    const http_json_member_t *member = api_member(members, count, "part");
+    char part[16] = "walk";
+    if (member != NULL && (!http_json_string_value(member, part, sizeof(part)) ||
+                           job_steps_flow(&gate_walk_job, part) == NULL)) {
+        api_error(reply, 400, "not_a_choice", "part", "part is walk or check", NULL);
+        return;
+    }
+    switch (gate_walk_request_start(part, ACTIVITY_BY_API)) {
+        case GATE_WALK_START_OK:
+            reply_gate_walk(reply, 202);
+            return;
+        case GATE_WALK_START_OFF:
+            api_error(reply, 409, "gate_disabled", NULL, "the gate is off in its settings: turn on enable first", NULL);
+            return;
+        case GATE_WALK_START_NO_STORAGE:
+            api_no_storage(reply);
+            return;
+        default:
+            api_busy(reply, "another job runs, a start is asked already, or a person has a screen open at the unit");
+            return;
+    }
+}
+
+
+// POST /api/v1/gate/walk/answer: {"answer": "continue"|"keep"|"try"|"save"}, the step's own
+static void api_v1_gate_walk_answer(const http_server_request_t *request, http_server_reply_t *reply) {
+    static const char *const allowed[] = {"answer"};
+    http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
+    size_t count;
+    if (!api_body(request, reply, members, &count) || !api_only(reply, members, count, allowed, 1)) {
+        return;
+    }
+    const http_json_member_t *member = api_member(members, count, "answer");
+    char word[16] = "";
+    if (member == NULL || !http_json_string_value(member, word, sizeof(word))) {
+        api_error(reply, 400, "wrong_type", "answer", "answer is a word, and is given", NULL);
+        return;
+    }
+    char why[128];
+    switch (gate_walk_job.answer(word, ACTIVITY_BY_API, why, sizeof(why))) {
+        case JOB_ANSWER_OK:
+            reply_gate_walk(reply, 200);
+            return;
+        case JOB_ANSWER_NO_JOB:
+            api_error(reply, 409, "not_running", NULL, "the gate is not being set up: start it first", NULL);
+            return;
+        case JOB_ANSWER_REFUSED:
+            api_error(reply, 409, "not_kept", NULL, why, NULL);
+            return;
+        default:
+            api_error(reply, 409, "not_now", "answer", "not an answer at this step: read its view", NULL);
+            return;
+    }
+}
+
+
+// POST /api/v1/gate/walk/move: {"to": 63.5}, the shutter toward a position, or {"steps": -1}, detents from where it is
+static void api_v1_gate_walk_move(const http_server_request_t *request, http_server_reply_t *reply) {
+    static const char *const allowed[] = {"to", "steps"};
+    http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
+    size_t count;
+    if (!api_body(request, reply, members, &count) || !api_only(reply, members, count, allowed, 2)) {
+        return;
+    }
+    const http_json_member_t *to = api_member(members, count, "to");
+    const http_json_member_t *steps = api_member(members, count, "steps");
+    double value;
+    if ((to == NULL) == (steps == NULL)) {
+        api_error(reply, 400, "wrong_type", NULL, "give to, a position, or steps, detents: one of them", NULL);
+        return;
+    }
+    if (!http_json_number_value(to != NULL ? to : steps, &value) ||
+        (steps != NULL && value != (double) (int) value)) {
+        api_error(reply, 400, "wrong_type", to != NULL ? "to" : "steps",
+                  to != NULL ? "to is a position, 0 to 100" : "steps is a whole number of detents", NULL);
+        return;
+    }
+    if (to != NULL && (value < GATE_POSITION_MIN || value > GATE_POSITION_MAX)) {
+        api_error(reply, 400, "out_of_range", "to", "to is 0 to 100 % of the servo's travel", "\"min\":0,\"max\":100");
+        return;
+    }
+    bool moved = to != NULL ? gate_walk_move_to((float) value) : gate_walk_move_steps((int) value);
+    if (!moved) {
+        api_error(reply, 409, "not_now", NULL, "a shutter is moved only while its end is being set", NULL);
+        return;
+    }
+    reply_gate_walk(reply, 200);
+}
+
+
+static void api_v1_gate_walk_stop(const http_server_request_t *request, http_server_reply_t *reply) {
+    if (!api_empty(request, reply)) {
+        return;
+    }
+    reply_gate_walk(reply, activity_request_stop(ACTIVITY_GATE_WALK, ACTIVITY_BY_API) ? 202 : 200);
+}
+
+
 // The gate's action and its states, in the schema when a gate is handed over (gate_present())
 static const char *const api_v1_schema_gate_actions[] = {
     "{\"method\":\"PATCH\",\"path\":\"/api/v1/gate\",\"fields\":[{\"name\":\"ratio\",\"type\":\"number\",\"min\":0,"
     "\"max\":1,\"required\":true,\"about\":\"0 open, 1 closed\"}],\"refused_while\":\"in_throw\","
-    "\"about\":\"moves the servo gate; 409 gate_disabled when it is off in settings/gate\"}",
+    "\"about\":\"moves the servo gate; 409 gate_disabled when it is off in settings/gate, 409 busy while it is set "
+    "up\"}",
+    "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/start\",\"fields\":[{\"name\":\"part\",\"type\":"
+    "\"choice\",\"choices\":[{\"value\":\"walk\"},{\"value\":\"check\"}],\"required\":false}],"
+    "\"refused_while\":\"a_job_runs\",\"kind\":\"job\",\"about\":\"sets the gate up by watching it (ADR-020): "
+    "walk, the four ends and the speeds; check, whether the plugs match the ends stored. The servos let go first; 409 "
+    "gate_disabled while it is not fitted\",\"example\":{\"part\":\"walk\"}}",
+    "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/answer\",\"fields\":[{\"name\":\"answer\",\"type\":"
+    "\"choice\",\"choices\":[{\"value\":\"continue\"},{\"value\":\"keep\"},{\"value\":\"try\"},{\"value\":"
+    "\"save\"},{\"value\":\"closed\"},{\"value\":\"opened\"},{\"value\":\"differ\"},{\"value\":\"done\"},"
+    "{\"value\":\"swap\"},{\"value\":\"set_up\"}],\"required\":true}],\"refused_while\":\"never\",\"kind\":\"job\",\"about\":\"the person's "
+    "answer at its step, as its view says it: 409 not_now at another\",\"example\":{\"answer\":\"keep\"}}",
+    "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/move\",\"fields\":[{\"name\":\"to\",\"type\":"
+    "\"number\",\"min\":0,\"max\":100,\"required\":false},{\"name\":\"steps\",\"type\":\"integer\","
+    "\"required\":false}],\"refused_while\":\"never\",\"kind\":\"job\",\"about\":\"while an end is set: its "
+    "shutter alone toward a position, or by detents of 0.5 from where it is, at 25 % a second at most; one of the "
+    "two\",\"example\":{\"to\":63.5}}",
+    "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/stop\",\"fields\":[],\"refused_while\":\"never\","
+    "\"kind\":\"job\",\"about\":\"ends it: what it wrote put back as it found it, the servos let go; never "
+    "fails\"}",
 };
 static const char *const api_v1_schema_gate_states[] = {
     "\"gate\":[{\"value\":\"open\"},{\"value\":\"closed\"},{\"value\":\"partial\"},{\"value\":\"held\",\"about\":"
     "\"the menu's Disable: the servo is moved no more and stays at its last ratio until charge mode moves it\"},"
     "{\"value\":\"disabled\",\"about\":\"off in settings/gate: charge mode does not use it\"}]",
+    "\"gate_walk\":[{\"value\":\"by_hand\",\"about\":\"the servos let go: the gate set half open by hand, "
+    "then continue\"},{\"value\":\"shutter0_close\"},{\"value\":\"shutter0_open\"},{\"value\":"
+    "\"shutter1_close\"},{\"value\":\"shutter1_open\",\"about\":\"an end: its shutter moved (POST move), "
+    "then keep\"},{\"value\":\"speeds\",\"about\":\"the gate tried at settings/gate's speeds: try, then "
+    "save\"},{\"value\":\"moving\",\"about\":\"the check: both shutters a little toward closed, then let "
+    "go\"},{\"value\":\"which\",\"about\":\"the check: closed, opened or differ, as the person saw them "
+    "go\"},{\"value\":\"match\",\"about\":\"the plugs match the ends stored: done\"},{\"value\":"
+    "\"swapped\",\"about\":\"swap: each shutter's ends given to the other and stored, then checked again\"},"
+    "{\"value\":\"differ\",\"about\":\"set_up: on into the walk, which finds all four ends\"}]",
 };
 
 
@@ -2411,7 +2791,8 @@ static const char *const api_v1_schema_states[] = {
     "{\"value\":\"purge\"},{\"value\":\"view\",\"about\":\"a person has a screen open at the unit that is not a job (the Wi-Fi "
     "information, a driver's fault): a start is refused until it is closed there\"},{\"value\":\"update\","
     "\"about\":\"a firmware update (ADR-004)\"},{\"value\":\"calibration\",\"about\":\"a part of the "
-    "calibration (ADR-009)\"}]",
+    "calibration (ADR-009)\"},{\"value\":\"gate_walk\",\"about\":\"the servo gate set up by watching it "
+    "(ADR-020)\"}]",
     "\"calibration\":[{\"value\":\"cup_on\",\"about\":\"the empty cup to be put on the scale: answer "
     "next\"},{\"value\":\"zeroing\"},{\"value\":\"fill\",\"about\":\"the cup filled a pour at a time (POST pour; "
     "the knob at the unit): answer full\"},{\"value\":\"keep\",\"about\":\"the capacity found: answer keep\"},"
@@ -2470,6 +2851,13 @@ static const char *const api_v1_schema_events[] = {
     "kept and stored\"}",
     "{\"source\":\"calibration\",\"kind\":\"stopped\",\"carries\":[\"part\",\"by\",\"reason\"],"
     "\"about\":\"reason: finished, stopped, failed, fault\"}",
+    "{\"source\":\"gate_walk\",\"kind\":\"started\",\"carries\":[\"part\",\"by\"],\"about\":\"the gate set up by "
+    "watching it (ADR-020), where the build carries a gate\"}",
+    "{\"source\":\"gate_walk\",\"kind\":\"stored\",\"carries\":[\"part\"],\"about\":\"settings/gate stored at the walk's "
+    "Save, or the ends swapped at the check's Swap\"}",
+    "{\"source\":\"gate_walk\",\"kind\":\"stopped\",\"carries\":[\"part\",\"by\",\"reason\"],\"about\":\"reason: "
+    "finished (saved, or the check ended), stopped (what the walk wrote put back), failed (its settings not "
+    "copied)\"}",
     "{\"source\":\"motors\",\"kind\":\"fault\",\"carries\":[\"motor\",\"fault\"],\"about\":\"a driver's fault "
     "appeared; motor: coarse, fine; fault: as the driver states\"}",
     "{\"source\":\"motors\",\"kind\":\"cleared\",\"carries\":[\"motor\",\"fault\"],\"about\":\"fault: the one that "
@@ -2577,6 +2965,7 @@ bool api_v1_commands_init(void) {
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/pour", api_v1_calibration_pour);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/save", api_v1_calibration_save);
     ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/calibration/stop", api_v1_calibration_stop);
+    ok = ok && api_v1_job_routes();
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/events", api_v1_get_events);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/events/stream", api_v1_get_events_stream);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/debug/routes", api_v1_get_routes);
@@ -2586,6 +2975,11 @@ bool api_v1_commands_init(void) {
     if (gate_present()) {
         ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/gate", api_v1_get_gate);
         ok = ok && http_server_add_route(HTTP_SERVER_PATCH, "/api/v1/gate", api_v1_patch_gate);
+        ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/gate/walk", api_v1_get_gate_walk);
+        ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/gate/walk/start", api_v1_gate_walk_start);
+        ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/gate/walk/answer", api_v1_gate_walk_answer);
+        ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/gate/walk/move", api_v1_gate_walk_move);
+        ok = ok && http_server_add_route(HTTP_SERVER_POST, "/api/v1/gate/walk/stop", api_v1_gate_walk_stop);
     }
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/motors", api_v1_get_motors);
     ok = ok && http_server_add_route(HTTP_SERVER_GET, "/api/v1/system", api_v1_get_system);

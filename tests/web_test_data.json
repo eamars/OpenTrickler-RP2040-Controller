@@ -2419,9 +2419,15 @@
       "name": "part",
       "type": "choice",
       "choices": [
-       "cup",
-       "scale",
-       "powder"
+       {
+        "value": "cup"
+       },
+       {
+        "value": "scale"
+       },
+       {
+        "value": "powder"
+       }
       ],
       "required": true
      },
@@ -2446,11 +2452,21 @@
       "name": "answer",
       "type": "choice",
       "choices": [
-       "next",
-       "full",
-       "keep",
-       "done",
-       "go_on"
+       {
+        "value": "next"
+       },
+       {
+        "value": "full"
+       },
+       {
+        "value": "keep"
+       },
+       {
+        "value": "done"
+       },
+       {
+        "value": "go_on"
+       }
       ],
       "required": true
      }
@@ -2528,10 +2544,18 @@
       "name": "auth",
       "type": "choice",
       "choices": [
-       "open",
-       "wpa_tkip",
-       "wpa2_aes",
-       "wpa2_mixed"
+       {
+        "value": "open"
+       },
+       {
+        "value": "wpa_tkip"
+       },
+       {
+        "value": "wpa2_aes"
+       },
+       {
+        "value": "wpa2_mixed"
+       }
       ],
       "about": "its security, as the networks name it; wpa2_mixed without it"
      }
@@ -2552,10 +2576,21 @@
       "name": "step",
       "type": "choice",
       "choices": [
-       "wifi",
-       "scale",
-       "motors",
-       "ready"
+       {
+        "value": "wifi"
+       },
+       {
+        "value": "scale"
+       },
+       {
+        "value": "motors"
+       },
+       {
+        "value": "gate"
+       },
+       {
+        "value": "ready"
+       }
       ],
       "about": "the step the page is on"
      },

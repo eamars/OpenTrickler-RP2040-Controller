@@ -1,13 +1,20 @@
 // Set up (ADR-008, "Commissioning"; "The set-up, designed again", gate 4: the unit keeps its step, which the page tells
 // it and its screen shows; the page and the 12864 move together): a unit from its first start, or a factory reset, to
 // its first charge, in four
-// steps: its Wi-Fi, its scale, its motors, ready. Each step can be skipped, and finishing or skipping the set-up is
+// steps: its Wi-Fi, its scale, its motors, ready; five where it carries a servo gate, whose step is after the motors
+// (ADR-020, gate 4). Each step can be skipped, and finishing or skipping the set-up is
 // remembered by the unit (`set_up`, gate 4), so it opens by itself only on a unit never set up, on its own hotspot:
 // offered, never forced, and no pop-up at every start. One column, everything in the page, nothing kept in the
 // browser: it may run in a phone's sign-in sheet (web-ui-design, rule 13). Its API is proposed, played by the stand-in.
 // features: 1 2 78 79 80 81 82 83 84 85 N7
 
-const SETUP_STEPS = ["wifi", "scale", "motors", "ready"];
+let SETUP_STEPS = ["wifi", "scale", "motors", "ready"];
+
+// The steps of this unit: the gate's where its build carries one (the index's features), read before a step is drawn
+async function readSetupSteps() {
+    const carries = await readCarries();
+    SETUP_STEPS = ["wifi", "scale", "motors", ...(carries.servo_gate ? ["gate"] : []), "ready"];
+}
 const SETUP_READ_MS = 700;      // the scale's weight and a join's progress, read while their step is shown
 let setupTimer = null;
 let setupLeft = false;          // the hotspot stopped at the end: the page is no longer on the unit's network
@@ -358,11 +365,47 @@ async function drawMotorsStep(page) {
                 element("div", {class: "setup-actions"}, nextButton("motors"), skipButton("motors")))));
 }
 
+// --- The servo gate (ADR-020, gate 4): whether one is fitted, the setting's own switch written and stored at once,
+// as the scale's make; its set-up by watching under it, offered while it is on, the walk's steps in the job's sheet.
+// Next and Skip leave the gate as stored; the walk is never forced
+
+async function drawGateStep(page) {
+    const path = "/api/v1/settings/gate";
+    const [settings, resource] = await Promise.all([api("GET", path), resourceOf(path)]);
+    const fitted = resource ? resource.fields.find((f) => f.name === "enable") : null;
+    const values = settings.ok ? settings.data : {};
+    const walk = element("button", {class: "ghost", type: "button", disabled: values.enable !== true}, "Set up by watching");
+    const check = element("button", {class: "ghost", type: "button", disabled: values.enable !== true}, "Check plugs");
+    const write = async (value) => {
+        const reply = await api("PATCH", path, {enable: value});
+        if (!reply.ok) {
+            refusal(reply, "Not set");
+            return;
+        }
+        Object.assign(values, reply.data);
+        walk.disabled = check.disabled = values.enable !== true;
+        await api("POST", `${path}/save`, {});
+    };
+    walk.onclick = () => startGateWalk("walk", () => followSteps(gateWalkJob(), {owner: page, page: "setup"}));
+    check.onclick = () => startGateWalk("check", () => followSteps(gateWalkJob(), {owner: page, page: "setup"}));
+    page.replaceChildren(...setupFrame("gate",
+        element("div", {class: "setup-body"},
+                element("h2", {}, "Servo gate"),
+                element("div", {class: "field"}, element("label", {for: "setup-gate"}, "Fitted"),
+                        fitted ? control("setup-gate", fitted, values.enable, write) : null,
+                        fitted ? element("p", {class: "field-help"}, fitted.about) : null),
+                element("div", {class: "field"}, element("div", {class: "pair"}, walk, check),
+                        element("p", {class: "field-help"},
+                                "Set up: each shutter's ends and the speeds, set by watching the gate move. Check plugs: whether each servo is plugged in as its ends say. Both can be done later, in Settings.")),
+                element("div", {class: "setup-actions"}, nextButton("gate"), skipButton("gate")))));
+}
+
 // --- Ready: what was set, then the end. Joined to a network, the unit leaves its hotspot and says where to find it
 
 async function drawReadyStep(page) {
-    const [network, scale, motors] = await Promise.all([api("GET", "/api/v1/network"), api("GET", "/api/v1/scale"),
-                                                        api("GET", "/api/v1/motors")]);
+    const [network, scale, motors, gate] = await Promise.all([api("GET", "/api/v1/network"), api("GET", "/api/v1/scale"),
+                                                              api("GET", "/api/v1/motors"),
+                                                              SETUP_STEPS.includes("gate") ? api("GET", "/api/v1/settings/gate") : null]);
     const n = network.ok ? network.data : {station: {}};
     const joined = n.station && n.station.state === "joined";
     const onHotspot = n.mode === "access_point";
@@ -370,7 +413,8 @@ async function drawReadyStep(page) {
     const facts = element("dl", {class: "facts"},
                           fact("Wi-Fi", joined ? n.station.ssid : "Its own hotspot"),
                           fact("Scale", scale.ok && scale.data.weight !== null ? "Sends its weight" : "No reading yet"),
-                          fact("Motors", found ? "Both drivers found" : "A driver not found"));
+                          fact("Motors", found ? "Both drivers found" : "A driver not found"),
+                          gate === null ? null : fact("Servo gate", gate.ok ? (gate.data.enable ? "Fitted" : "Not fitted") : "Not read"));
     const body = element("div", {class: "setup-body"}, element("h2", {}, "Ready"), facts);
     if (joined && onHotspot) {
         const finish = element("button", {class: "action go", type: "button"}, "Finish: go to your Wi-Fi");
@@ -401,6 +445,7 @@ async function drawReadyStep(page) {
 PAGES.setup = {
     async enter(rest) {
         clearTimeout(setupTimer);
+        await readSetupSteps();
         const step = SETUP_STEPS.includes(rest) ? rest : "wifi";
         const page = $("page-setup");
         if (setupLeft) {
@@ -409,7 +454,8 @@ PAGES.setup = {
         tellStep(step);
         setupHeardAt = Date.now();
         setupContact();
-        await {wifi: drawWifiStep, scale: drawScaleStep, motors: drawMotorsStep, ready: drawReadyStep}[step](page);
+        await {wifi: drawWifiStep, scale: drawScaleStep, motors: drawMotorsStep, gate: drawGateStep,
+               ready: drawReadyStep}[step](page);
     },
     leave() {
         clearTimeout(setupTimer);

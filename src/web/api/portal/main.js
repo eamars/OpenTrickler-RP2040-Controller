@@ -24,7 +24,8 @@ document.addEventListener("visibilitychange", () => {
 });
 $("message").onclick = () => say("");
 // A unit never set up, on its own hotspot, opens on its set-up (setup.js); then the page the address names
-offerSetup().then(() => {
+offerSetup().then(async () => {
+    await readJobs();
     route();
     streamOpen();
     keepAwake();

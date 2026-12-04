@@ -189,8 +189,7 @@ bool activity_request_stop(activity_t job, activity_by_t by) {
     }
     // The charge, the cleanup and an update take a stop, where they read the reset button. A view is a
     // person's at the unit: stopped=false, rather than a stop said and not done (review C1)
-    bool takes_stop = activity_now == ACTIVITY_CHARGE || activity_now == ACTIVITY_CLEANUP ||
-                      activity_now == ACTIVITY_UPDATE || activity_now == ACTIVITY_CALIBRATION;
+    bool takes_stop = activity_is_job(activity_now);
     if (takes_stop && (job == ACTIVITY_NONE || job == activity_now)) {
         activity_stop_asked = true;
         activity_stop_by = by;
@@ -278,10 +277,13 @@ activity_t activity_get(void) {
 }
 
 
+bool activity_is_job(activity_t activity) {
+    return activity != ACTIVITY_NONE && activity != ACTIVITY_VIEW;
+}
+
+
 bool activity_job_runs(void) {
-    activity_t now = activity_now;
-    return now == ACTIVITY_CHARGE || now == ACTIVITY_CLEANUP || now == ACTIVITY_UPDATE ||
-           now == ACTIVITY_CALIBRATION;
+    return activity_is_job(activity_now);
 }
 
 
@@ -302,6 +304,8 @@ const char *activity_name(activity_t activity) {
             return "update";
         case ACTIVITY_CALIBRATION:
             return "calibration";
+        case ACTIVITY_GATE_WALK:
+            return "gate_walk";
         case ACTIVITY_NONE:
         default:
             return "none";

@@ -195,6 +195,28 @@ function tellCurrents(version, currents) {
     dialog.showModal();
 }
 
+// The gate's ends in a copy from before ADR-020's gate 4 (v1's, the v2.0 beta's): a share of the servo's period,
+// named *_duty, read as today's position, 0 to 100 % of the servo's travel from 0.40 to 2.60 ms (servo_gate.c)
+const OLD_GATE_SHORTEST = 0.02;
+const OLD_GATE_RANGE = 0.11;
+
+function gatePositions(path, values) {
+    if (path !== "/api/v1/settings/gate") {
+        return values;
+    }
+    const out = {};
+    for (const [name, value] of Object.entries(values)) {
+        const end = name.match(/^(shutter[01]_(close|open))_duty$/);
+        if (end && typeof value === "number") {
+            const position = (value - OLD_GATE_SHORTEST) / OLD_GATE_RANGE * 100;
+            out[`${end[1]}_position`] = Math.round(Math.min(100, Math.max(0, position)) * 10) / 10;
+        } else {
+            out[name] = value;
+        }
+    }
+    return out;
+}
+
 // Every resource in the file written with the fields this unit's schema has and may write; what is refused named
 // features: 72 74
 async function importSettings() {
@@ -219,7 +241,7 @@ async function importSettings() {
             continue;
         }
         const names = resource.fields.filter((f) => f.access === "read_write").map((f) => f.name);
-        const body = Object.fromEntries(Object.entries(values).filter(([name]) => names.includes(name)));
+        const body = Object.fromEntries(Object.entries(gatePositions(path, values)).filter(([name]) => names.includes(name)));
         const reply = await api("PATCH", path, body);
         if (reply.ok) {
             written.add(path);

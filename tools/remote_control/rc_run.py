@@ -22,6 +22,7 @@ import argparse
 import base64
 import collections
 import datetime
+import difflib
 import http.client
 import hashlib
 import json
@@ -1770,6 +1771,140 @@ class Session:
             self.log.write("rc", f"reach: {name}: every element reached: {' '.join(sorted(wanted))}")
         return screen
 
+    # --- A calibration's steps through the menu (ADR-020, gate 3: one description of a job, drawn by the menu)
+
+    def calibration_status(self):
+        """The calibration's status as the console gives it: a dict of its words (state, part, step...)."""
+        reply = self.send("calibrate") or ""
+        return dict(re.findall(r'(\w+)=("[^"]*"|\S+)', reply))
+
+    def screen_lines(self):
+        """The `screen` reply's lines, its closing @ok (the LVGL heap and the draw times) left out."""
+        self.send("screen")
+        return [line for line in self.console.data_lines if line.startswith("@") and not line.startswith("@ok")]
+
+    def choose(self, label):
+        """Put the focus on the softkey or the row named, then click it. Returns whether it was found."""
+        for _ in range(6):
+            screen = self.screen_now()
+            if label in (screen["left"], screen["right"]):
+                wanted = "left" if screen["left"] == label else "right"
+                if screen["softkey"] == wanted:
+                    self.send("press enc")
+                    return True
+            labels = [row["label"] for row in screen["rows"]]
+            if label in labels and screen["focus"] == labels.index(label):
+                self.send("press enc")
+                return True
+            self.send("press cw")
+            time.sleep(0.2)
+        self.fail(f"calibration_steps: \"{label}\" never had the focus")
+        return False
+
+    def calibration_steps(self, part, profile, save, compare, timeout_s):
+        """
+        A calibration's part run through the menu as a person runs it, on the simulated scale, every screen it shows
+        written down: its `screen` text and its snap. An ask is clicked (its key has the focus); the fill is turned two
+        detents, then clicked; at a result Back asks the discard question, Cancel goes back to the result, and Back and
+        Discard end it, so nothing a scale or powder part finds is kept; the cup part's Keep stores its capacity.
+
+        Args:
+            part: cup, scale or powder.
+            profile: the powder profile for the powder part, or None for the chosen load's.
+            save: a folder to write the screens into, or None.
+            compare: a folder written by an earlier run, whose screens this run must show in the same order: their
+                texts compared with every number taken out, the discard dialog's id as gate 3 renamed it.
+            timeout_s: the most the part may take.
+        """
+        records = []
+
+        def normalised(lines):
+            text = "\n".join(re.sub(r" marks=\S+", "", line) for line in lines)
+            text = text.replace("id=calibration/discard ", "id=discard ")     # ADR-020, gate 3 (D6): one dialog
+            return re.sub(r"\d+", "#", text)
+
+        self.send("sim on")
+        self.wake()
+        start = f"calibrate {part}" + (f" {profile}" if profile is not None else "")
+        if self.send(start) is None or self.failures:
+            self.send("sim off")
+            return
+        out = Path(save) if save else LOG_DIR / "calibration_steps" / self.log.path.stem
+        out.mkdir(parents=True, exist_ok=True)
+        last = None
+        turned = False
+        step_seen = None
+        dialogs = 0
+        asks = collections.Counter()
+        began = time.monotonic()
+        while True:
+            if time.monotonic() - began > timeout_s:
+                self.fail(f"calibration_steps: {part} not ended in {timeout_s:.0f} s")
+                self.send("calibrate stop")
+                break
+            status = self.calibration_status()
+            if status.get("state") != "running":
+                self.log.write("rc", f"calibration ended: {status}")
+                break
+            step = status.get("step", "none")
+            if step != step_seen:
+                step_seen = step
+                time.sleep(0.5)         # the status moves first: the menu draws the step at its next frame
+                continue
+            lines = self.screen_lines()
+            screen_id = re.search(r"id=(\S+)", lines[0]).group(1) if lines else ""
+            if not (screen_id.startswith("job/") or screen_id.endswith("discard")):
+                time.sleep(0.3)         # the menu takes the job's screen at its next frame
+                continue
+            text = normalised(lines)
+            if text != last:
+                last = text
+                name = f"{part}_{len(records):02d}_{step}"
+                records.append(f"# {step}\n{text}")
+                (out / f"{name}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                self.save_snap(out / f"{name}.png")
+            if screen_id.endswith("discard"):
+                dialogs += 1
+                self.choose("Cancel" if dialogs == 1 else "Discard")
+            elif step in ("zeroing", "running"):
+                time.sleep(1.0)
+                continue
+            elif step == "fill" and not turned:
+                self.send("press cw 2")       # two detents poured, the figure followed before the click
+                turned = True
+                time.sleep(1.5)
+                continue
+            elif step == "fill":
+                self.send("press enc")
+            elif step == "result":
+                self.send("press rst")
+            elif step in ("cup_on", "keep", "empty", "paused", "failed"):
+                asks[step] += 1
+                if asks[step] > 5:
+                    self.fail(f"calibration_steps: the {step} step asked more than five times")
+                    self.send("calibrate stop")
+                    break
+                self.send("press enc")
+            else:
+                self.fail(f"calibration_steps: a step this run does not know, {step}")
+                self.send("calibrate stop")
+                break
+            time.sleep(0.6)
+        self.send("sim off")
+        (out / f"{part}.txt").write_text("\n\n".join(records) + "\n", encoding="utf-8")
+        self.log.write("rc", f"{len(records)} screens written into {out}")
+        if compare:
+            before = (Path(compare) / f"{part}.txt").read_text(encoding="utf-8").strip().split("\n\n")
+            after = "\n\n".join(records).strip().split("\n\n")
+            before = [normalised(record.splitlines()) for record in before]
+            if before != after:
+                for line in difflib.unified_diff("\n\n".join(before).splitlines(), "\n\n".join(after).splitlines(),
+                                                 "before", "after", lineterm="", n=1):
+                    self.log.write("rc", line)
+                self.fail(f"calibration_steps: {part}'s screens differ from {compare}'s")
+            else:
+                self.log.write("rc", f"{part}: {len(after)} screens, the same as {compare}'s")
+
     def reach(self):
         """
         Every page by its id, every screen a page's row opens (its choices, the target's editor, its pages, its
@@ -1822,6 +1957,10 @@ class Session:
             self.fail(f"reach: the simulated throw did not end with Change in {REACH_THROW_S:.0f} s: "
                       f"{state['title']} {state['right']}")
         else:
+            # The screen between throws lasts until the simulated cup is lifted and put back, some 9 s, and the sweeps
+            # here take as long on the ESP32: the reading is held at the target, so the cup is not lifted and the next
+            # throw cannot close the page being swept; let go below
+            self.send(f"sim weight {REACH_CHARGE_GR:g}")
             self.sweep("a charge, between throws")
             state = self.press_and_read("ccw", 4)
             for _ in range(4):
@@ -1835,6 +1974,7 @@ class Session:
                 self.sweep("a charge, its Change")
                 self.send("press rst 1")
                 time.sleep(0.25)
+        self.console.command("sim weight off")
         # Back from Change may have stopped the charge already, when the next throw had begun and closed the page:
         # the stop is not judged, and the simulated scale's switch below waits for the charge to have ended
         self.console.command("charge stop")
@@ -2435,6 +2575,39 @@ class Session:
         expect("POST", "calibration/stop", {}, 202)
         wait_event("calibration", "stopped", by="api", reason="stopped")
         wait_state("calibration", ("idle",))
+
+        # The gate set up by watching it (ADR-020, gate 4), where the build carries a gate. Fitted: the walk started
+        # and stopped at its first step, where the servos are only let go: no shutter moves (a real gate's ends may not
+        # be known; a move is the owner's word). Not fitted: its start refused. Each other action refused there.
+        # The plugs' check (gate 5) the same, its first step too only letting go
+        if unit.action("POST", "gate/walk/start") is not None:
+            expect("POST", "gate/walk/start", {"part": "tour"}, 400, "not_a_choice")
+            if unit.read("settings/gate")["enable"]:
+                expect("POST", "gate/walk/start", {"part": "check"}, 202)
+                if not unit.read("gate/walk/view")["running"]:
+                    self.fail("api_check: gate/walk/view: not running straight after its start's 202")
+                wait_event("gate_walk", "started", by="api", part="check")
+                wait_state("gate/walk", ("running",))
+                expect("POST", "gate/walk/answer", {"answer": "closed"}, 409, "not_now")
+                expect("POST", "gate/walk/stop", {}, 202)
+                wait_event("gate_walk", "stopped", by="api", reason="stopped")
+                wait_state("gate/walk", ("idle",))
+                expect("POST", "gate/walk/start", {}, 202)
+                wait_event("gate_walk", "started", by="api", part="walk")
+                wait_state("gate/walk", ("running",))
+                expect("POST", "gate/walk/start", {}, 409, "busy")
+                expect("POST", "gate/walk/answer", {"answer": "keep"}, 409, "not_now")
+                expect("POST", "gate/walk/move", {"steps": 1}, 409, "not_now")
+                expect("PATCH", "gate", {"ratio": 0.5}, 409, "busy")
+                expect("POST", "gate/walk/stop", {}, 202)
+                wait_event("gate_walk", "stopped", by="api", reason="stopped")
+                wait_state("gate/walk", ("idle",))
+            else:
+                expect("POST", "gate/walk/start", {}, 409, "gate_disabled")
+                expect("POST", "gate/walk/start", {"part": "check"}, 409, "gate_disabled")
+                expect("POST", "gate/walk/answer", {"answer": "continue"}, 409, "not_running")
+                expect("POST", "gate/walk/move", {"to": 50}, 409, "not_now")
+                expect("POST", "gate/walk/stop", {}, 200)
 
         # The update (ADR-004): the job's shape, nothing installed (rc_run.py update installs an image)
         expect("POST", "update/install", {}, 409, "not_ready")
@@ -5006,6 +5179,13 @@ def main():
     watch_parser = sub.add_parser("watch", help="log the console for a time")
     watch_parser.add_argument("seconds", type=float)
     sub.add_parser("snap", help="save the screen as a PNG under logs/rc/snaps/")
+    steps_parser = sub.add_parser("calibration_steps", help="a calibration's part through the menu, every screen "
+                                  "written down and compared (ADR-020, gate 3)")
+    steps_parser.add_argument("--part", choices=["cup", "scale", "powder"], required=True)
+    steps_parser.add_argument("--profile", type=int, help="the powder part's powder profile (the chosen load's)")
+    steps_parser.add_argument("--save", help="the folder the screens are written into")
+    steps_parser.add_argument("--compare", help="a folder an earlier run wrote: the same screens, in order")
+    steps_parser.add_argument("--timeout", type=float, default=900.0)
     sub.add_parser("reach", help="every element of every screen reached by the knob, turning only")
     tour_parser = sub.add_parser("menu_tour", help="snap every page of the menu, pressing nothing")
     tour_parser.add_argument("--save", help="keep the pictures in this folder")
@@ -5213,6 +5393,10 @@ def cup_most(args):
         # counts the target, and a real tube pours more a turn than the stand-in counts: 55.4 gr for 30 with AR2209
         # on the Pico 2 W (2026-11-25). Twice the target, and the next throw's start
         return 2.0 * REACH_CHARGE_GR + 10.0
+    if command == "calibration_steps":
+        if args.part == "cup":
+            return 2 * 0.25 * CUP_GR_A_TURN_MOST + 10.0     # two detents of the fill, a quarter turn each
+        return sum(calibration_turns_most(args.part).values()) * CUP_GR_A_TURN_MOST
     if command == "scale_frames":
         return (SCALE_FRAMES_COARSE_RPS + SCALE_FRAMES_FINE_RPS) * (args.motors + 5.0) * CUP_GR_A_TURN_MOST
     if command == "send":
@@ -5270,6 +5454,8 @@ def run_command(session, args):
         session.save_snap(LOG_DIR / "snaps" / f"{session.log.path.stem}.png")
     elif args.command == "reach":
         session.reach()
+    elif args.command == "calibration_steps":
+        session.calibration_steps(args.part, args.profile, args.save, args.compare, args.timeout)
     elif args.command == "menu_tour":
         session.menu_tour(args.save, args.compare)
     elif args.command == "charge_cycle":

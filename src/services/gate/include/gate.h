@@ -16,6 +16,16 @@ typedef float gate_ratio_t;
 #define GATE_RATIO_CLOSED       (1.0f)
 #define GATE_RATIO_DISABLED     (-1.0f)
 
+/*
+ * A shutter's servo, as the walk and the plugs' check set it (ADR-020, gate 4): its position, 0 to 100 % of its travel
+ * from the shortest pulse the unit sends (0.40 ms) to the longest (2.60 ms), the unit's own range, so nothing is
+ * assumed of the servo. A shutter moved alone follows what is asked at GATE_FOLLOW_PER_S at most: nothing snaps.
+ */
+#define GATE_POSITION_MIN       (0.0f)
+#define GATE_POSITION_MAX       (100.0f)
+#define GATE_FOLLOW_PER_S       (25.0f)
+#define GATE_SHUTTERS           2
+
 typedef enum {
     GATE_DISABLED = 0,
     GATE_CLOSE,
@@ -28,6 +38,10 @@ typedef struct {
     gate_state_t (*state)(void);
     gate_ratio_t (*ratio)(void);
     void (*set_ratio)(gate_ratio_t ratio, bool block_wait);
+    float (*shutter_at)(unsigned int shutter);
+    void (*place)(float position0, float position1);
+    void (*move_shutter)(unsigned int shutter, float position);
+    void (*let_go)(void);
 } gate_t;
 
 #ifdef __cplusplus
@@ -40,6 +54,16 @@ bool gate_enabled(void);                        // fitted and on in its settings
 gate_state_t gate_state(void);
 gate_ratio_t gate_ratio(void);
 void gate_set_ratio(gate_ratio_t ratio, bool block_wait);
+// A shutter's position now (0 to 100 %); NAN while its servo is let go, or before its first pulse
+float gate_shutter_at(unsigned int shutter);
+// Both shutters' pulses set at once where asked, with no ramp: the first pulse after the servos were let go
+void gate_place(float position0, float position1);
+// That shutter alone toward the position, at GATE_FOLLOW_PER_S at most, the other held where it is. A move asked while
+// one is under way takes its place (a slider dragged); it returns at once
+void gate_move_shutter(unsigned int shutter, float position);
+// Both pulses 0 wide: the servos limp, held by their gears. The gate's next move first sends the pulse it last held,
+// then moves from there
+void gate_let_go(void);
 
 #ifdef __cplusplus
 }

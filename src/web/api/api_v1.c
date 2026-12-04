@@ -27,6 +27,7 @@
 #include "eeprom.h"
 #include "unit_id.h"
 #include "gate.h"
+#include "job_steps.h"
 #include "ot_features.h"
 #include "settings.h"
 #include "version.h"
@@ -399,6 +400,7 @@ static const api_v1_resource_t api_v1_resources[] = {
     {"/api/v1/stop", "[\"POST\"]", "stops whatever job runs; never fails"},
     {"/api/v1/calibration", "[\"GET\"]",
      "the calibration (ADR-009 step 1): its part and step, what it does, the records it found, and what is kept"},
+    {"/api/v1/calibration/view", "[\"GET\"]", "the calibration's step as the screen shows it, in its words"},
     {"/api/v1/calibration/start", "[\"POST\"]", "starts a part of the calibration: cup, scale or powder"},
     {"/api/v1/calibration/answer", "[\"POST\"]", "the person's answer at a step of the calibration"},
     {"/api/v1/calibration/pour", "[\"POST\"]", "while the cup is filled: the coarse tube turned at least these turns from now"},
@@ -416,6 +418,16 @@ static const api_v1_resource_t api_v1_resources[] = {
     {"/api/v1/scale", "[\"GET\"]", "the scale: its weight, the driver that runs, its rhythm"},
     {"/api/v1/scale/zero", "[\"POST\"]", "asks the scale to zero, where it may: see the guide"},
     {"/api/v1/gate", "[\"GET\",\"PATCH\"]", "the servo gate: its state and ratio; a PATCH moves it", gate_present},
+    {"/api/v1/gate/walk", "[\"GET\"]",
+     "the gate set up by watching it (ADR-020): its step, each shutter's position, the try's round", gate_present},
+    {"/api/v1/gate/walk/view", "[\"GET\"]", "its step as the screen shows it, in its words", gate_present},
+    {"/api/v1/gate/walk/start", "[\"POST\"]", "starts it: the servos let go, the gate set half open by hand",
+     gate_present},
+    {"/api/v1/gate/walk/answer", "[\"POST\"]", "the person's answer at its step", gate_present},
+    {"/api/v1/gate/walk/move", "[\"POST\"]", "while an end is set: its shutter alone, to a position or by detents",
+     gate_present},
+    {"/api/v1/gate/walk/stop", "[\"POST\"]", "ends it: what it wrote put back, the servos let go; never fails",
+     gate_present},
     {"/api/v1/motors", "[\"GET\"]", "each motor's speed and its driver's state"},
     {"/api/v1/system", "[\"GET\"]",
      "the firmware, the board, the uptime, what the unit is doing, a restart pending, whether it is set up"},
@@ -522,6 +534,23 @@ static bool api_v1_index_item(api_v1_index_t *index, char *buf, size_t room, siz
             http_json_bool(buf, room, len, feature->present);
             http_json_raw(buf, room, len, ",\"about\":");
             http_json_string(buf, room, len, feature->about);
+            http_json_raw(buf, room, len, "}");
+        }
+        // The unit's jobs (ADR-020, gate 3): each by its activity's name, its word while it runs, its path, and
+        // whether it has steps (their view at <path>/view)
+        http_json_raw(buf, room, len, "],\"jobs\":[");
+        for (size_t idx = 0; job_steps_at(idx) != NULL; idx += 1) {
+            const job_desc_t *job = job_steps_at(idx);
+            http_json_raw(buf, room, len, idx == 0 ? "{\"activity\":" : ",{\"activity\":");
+            http_json_string(buf, room, len, activity_name(job->activity));
+            http_json_raw(buf, room, len, ",\"title\":");
+            http_json_string(buf, room, len, job->title);
+            http_json_raw(buf, room, len, ",\"word\":");
+            http_json_string(buf, room, len, job->word);
+            http_json_raw(buf, room, len, ",\"path\":");
+            http_json_string(buf, room, len, job->path);
+            http_json_raw(buf, room, len, ",\"steps\":");
+            http_json_bool(buf, room, len, job_steps_has_steps(job));
             http_json_raw(buf, room, len, "}");
         }
         // The guide for an AI agent, by its path: the index's own guide has no room left (ADR-016, gate 2)

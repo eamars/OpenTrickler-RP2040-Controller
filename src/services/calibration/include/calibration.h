@@ -22,6 +22,7 @@
 
 #include "activity.h"
 #include "calibration_method.h"
+#include "job_steps.h"
 
 typedef enum {
     CALIBRATION_PART_NONE = 0,
@@ -91,8 +92,16 @@ calibration_start_result_t calibration_request_start(calibration_part_t part, in
 // The job task's: the part asked, run to its end
 uint8_t calibration_job_run(void);
 
-// The person's answer at a step: "next", "full", "keep", "done", "go_on"
+// The person's answer at a step: its answer's word ("next", "full", "keep", "done", "go_on", "save" at the result)
 calibration_answer_result_t calibration_answer(const char *answer, activity_by_t by);
+
+/*
+ * The calibration's steps described once (ADR-020, gate 3; calibration_steps.c), read by the menu, the API and the
+ * web: its view of the step now, and the answer with a refusal's words (a setting refused what the result keeps)
+ */
+extern const job_desc_t calibration_job;
+void calibration_view(job_view_t *view);
+job_answer_result_t calibration_job_answer(const char *word, activity_by_t by, char *why, size_t room);
 
 /*
  * The fill: the coarse tube turned at least these turns from now, forward when above 0 and back when below (at most

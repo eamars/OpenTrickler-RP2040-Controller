@@ -19,6 +19,7 @@ typedef enum {
     SETUP_STEP_WIFI,
     SETUP_STEP_SCALE,
     SETUP_STEP_MOTORS,
+    SETUP_STEP_GATE,        // the servo gate, where the unit carries one (ADR-020, gate 4); kept in RAM alone
     SETUP_STEP_READY,
     SETUP_STEP_DONE,
 } setup_step_t;

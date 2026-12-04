@@ -74,6 +74,7 @@ set(HOST_MODULES
     services/calibration_method
     services/charge_control
     services/gate
+    services/job_steps
 )
 
 # In part: modules not yet free, of which a test needs the stored records' side. For each, the sources taken;
@@ -81,6 +82,8 @@ set(HOST_MODULES
 set(HOST_PART_storage common.c)                 # the loader
 set(HOST_PART_charge charge_mode_layout.c)      # the charge record's earlier layouts
 set(HOST_PART_charge_profiles charge_profiles.c)    # the charge profiles' record: its load, defaults and mending
+set(HOST_PART_calibration calibration_steps.c)  # the calibration's steps as the screen says them (ADR-020, gate 3)
+set(HOST_PART_gate_walk gate_walk_steps.c)      # the gate walk's (ADR-020, gate 4)
 set(HOST_PART_profile "")
 set(HOST_PART_activity "")
 set(HOST_PART_events "")
@@ -88,6 +91,8 @@ set(HOST_PART_leds "")
 set(HOST_PARTS
     services/storage
     services/charge
+    services/calibration
+    services/gate_walk
     services/charge_profiles
     services/profile
     services/activity
@@ -107,6 +112,10 @@ target_link_libraries(config_migration_test PRIVATE ot::storage ot::charge ot::c
 # The scale's framing (ADR-017, gate 2): a stitched frame, a frame with no number, the Generic's long line
 add_executable(scale_framing_test scale_framing_test.c)
 target_link_libraries(scale_framing_test PRIVATE ot::scale_protocols m)
+
+# A job's steps (ADR-020, gate 3): the calibration's tables checked whole, and given as JSON to the stand-in
+add_executable(job_steps_test job_steps_test.c)
+target_link_libraries(job_steps_test PRIVATE ot::calibration ot::gate_walk ot::job_steps)
 
 # The charge controller and the tuner as a library the simulation loads (tests/step2_sim.py)
 add_library(charge_lib SHARED charge_lib.c)

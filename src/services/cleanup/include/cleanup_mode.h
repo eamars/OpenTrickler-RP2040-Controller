@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "activity.h"
+#include "job_steps.h"
 #include "motors.h"
 
 
@@ -27,6 +28,8 @@ extern "C" {
 uint8_t cleanup_mode_menu();
 // The cleanup's state in its own words, as the screen shows it (ADR-010, gate 4)
 const char *cleanup_mode_get_title(void);
+// The purge as a job (ADR-020, gate 3): one screen, no steps
+extern const job_desc_t cleanup_job;
 
 /*
  * A cleanup asked from outside the menu, by the API or the console (ADR-003, gate 4): handed to the menu with no

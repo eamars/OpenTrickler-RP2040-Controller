@@ -30,6 +30,7 @@
 #include "profile.h"
 #include "scale.h"
 #include "gate.h"
+#include "gate_walk.h"
 #include "settings.h"
 #include "setup.h"
 #include "system_control.h"
@@ -78,6 +79,8 @@ struct menu_row {
     int (*current)(void);
     const char *(*choose)(int idx);                                         // NULL when done, else why not
     bool bold;                                                              // a heading, on notes
+    bool opens;                                                             // ROW_ACTION: it opens a screen of its
+                                                                            // own (a job's), drawn as a page's row
 };
 
 // What kind of screen a page is drawn as (the skill embedded-ui-design, rule 5)
@@ -130,6 +133,8 @@ typedef struct {
                                         // focused row's number is being set in place
     char edit_was[16];                  // FRAME_PAGE, a number being set: its value before, for Back
     uint8_t action_seen;                // FRAME_JOB, the charge: its action when last drawn, so a new one is focused
+    const job_step_t *step_seen;        // FRAME_JOB, a job with steps: its step when last drawn, so a new one is set
+    bool step_known;                    // up afresh; false until the first is drawn
     uint32_t code_seen;                 // PAGE_CODE: the hotspot's addresses given when the code was asked for
     bool code_shown;                    // PAGE_CODE: "Show the code" asked, until a phone joins or Back
     uint8_t stage;                      // PAGE_CODE: the stage last drawn (setup_stage_t), to draw it afresh on a change
@@ -346,11 +351,7 @@ static decimal_places_t charge_decimals(void) {
 
 
 static void format_weight(float weight, char *out, size_t room) {
-    if (!isfinite(weight)) {
-        snprintf(out, room, "no reading");
-        return;
-    }
-    weight_to_string(out, room, weight, charge_decimals());
+    charge_mode_weight_text(weight, out, room);
 }
 
 
@@ -692,6 +693,7 @@ typedef enum {
     STAGE_NOT_JOINED,
     STAGE_SCALE,
     STAGE_MOTORS,
+    STAGE_GATE,
     STAGE_READY,
     STAGE_DONE,
 } setup_stage_t;
@@ -708,6 +710,8 @@ static setup_stage_t setup_stage(const frame_t *frame) {
             return STAGE_READY;
         case SETUP_STEP_MOTORS:
             return STAGE_MOTORS;
+        case SETUP_STEP_GATE:
+            return STAGE_GATE;
         case SETUP_STEP_SCALE:
             return STAGE_SCALE;
         case SETUP_STEP_CODE:
@@ -1049,7 +1053,8 @@ static void value_setting_step(const menu_row_t *row, char *out, size_t room) {
         snprintf(out, room, "?");
         return;
     }
-    snprintf(out, room, "%.*f", step_decimals(field->edit_step), (double) strtof(text, NULL));
+    snprintf(out, room, "%.*f%s", step_decimals(field->edit_step), (double) strtof(text, NULL),
+             field->short_unit != NULL ? field->short_unit : "");
 }
 
 
@@ -1262,11 +1267,12 @@ static const char *gate_move(gate_ratio_t ratio) {
     }
     activity_lock();
     bool in_throw = activity_in_throw();
-    if (!in_throw) {
+    bool walking = activity_get() == ACTIVITY_GATE_WALK;
+    if (!in_throw && !walking) {
         gate_set_ratio(ratio, false);
     }
     activity_unlock();
-    return in_throw ? "not while a throw pours" : NULL;
+    return in_throw ? "not while a throw pours" : (walking ? "not while it is set up" : NULL);
 }
 
 
@@ -1287,9 +1293,47 @@ static void act_gate(const menu_row_t *row) {
 }
 
 
-// A shutter's end being set: the gate goes to it, so the end is seen as it is set
+// A shutter's end being set: that shutter alone goes to it, followed at the walk's pace, so the end is seen as it is
+// set (ADR-020, gate 4, D7: one way to set an end, wherever it is set). Not while a job holds the gate
 static void gate_show_end(const menu_row_t *row) {
-    gate_move(strstr(row->name, "close") != NULL ? GATE_RATIO_CLOSED : GATE_RATIO_OPEN);
+    char text[16];
+    if (!gate_enabled() || activity_job_runs() || !settings_read_text(row->path, row->name, text, sizeof(text))) {
+        return;
+    }
+    gate_move_shutter(strncmp(row->name, "shutter1", 8) == 0 ? 1 : 0, strtof(text, NULL));
+}
+
+
+// The walk (ADR-020, gate 4), offered while the gate is fitted
+static bool gate_fitted(void) {
+    return gate_present() && gate_enabled();
+}
+
+
+static void gate_walk_start(const char *part) {
+    gate_walk_start_result_t result = gate_walk_request_start(part, ACTIVITY_BY_BUTTON);
+    if (result == GATE_WALK_START_OFF) {
+        push_message("Not fitted", "Turn on Fitted", "first");
+    }
+    else if (result == GATE_WALK_START_NO_STORAGE) {
+        push_message("No settings memory", "Set up", "cannot start");
+    }
+    else if (result == GATE_WALK_START_BUSY) {
+        push_message("Not now", "A job runs", NULL);
+    }
+}
+
+
+static void act_gate_walk(const menu_row_t *row) {
+    (void) row;
+    gate_walk_start("walk");
+}
+
+
+// The plugs' check (ADR-020, gate 5): the same job's other part
+static void act_gate_check(const menu_row_t *row) {
+    (void) row;
+    gate_walk_start("check");
 }
 
 
@@ -1427,18 +1471,23 @@ static const menu_row_t rows_display[] = {
 static const menu_page_t page_display = {.id = "settings/display", .title = "Display", .rows = rows_display,
                                          .row_count = ROW_COUNT(rows_display)};
 
-// The servo gate: on or off, the shutters moved, and their ends set while the servo shows them
+// The servo gate: on or off, set up by watching it, the shutters moved, their ends set while the shutter shows them,
+// its speeds (ADR-020, gate 4)
 static const menu_row_t rows_gate[] = {
     {.kind = ROW_TOGGLE, .value = value_setting_toggle, .act = act_toggle, .path = "settings/gate", .name = "enable"},
+    {.label = "Set up", .kind = ROW_ACTION, .act = act_gate_walk, .shown = gate_fitted, .opens = true},
+    {.label = "Check plugs", .kind = ROW_ACTION, .act = act_gate_check, .shown = gate_fitted, .opens = true},
     {.label = "Shutters", .kind = ROW_ACTION, .value = value_gate, .act = act_gate},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_close_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_close_position",
      .stepped = gate_show_end},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_open_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter0_open_position",
      .stepped = gate_show_end},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_close_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_close_position",
      .stepped = gate_show_end},
-    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_open_duty",
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "shutter1_open_position",
      .stepped = gate_show_end},
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "close_speed_per_s"},
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/gate", .name = "open_speed_per_s"},
 };
 static const menu_page_t page_gate = {.id = "settings/gate", .title = "Servo gate", .rows = rows_gate,
                                       .row_count = ROW_COUNT(rows_gate), .shown = gate_present};
@@ -1582,20 +1631,38 @@ static const menu_row_t rows_calibration[] = {
 static const menu_page_t page_calibration = {.id = "settings/calibration", .title = "Calibration",
                                              .rows = rows_calibration, .row_count = ROW_COUNT(rows_calibration)};
 
-// At a calibration's result, Back asks first: Cancel goes back to the result as it was, Discard stops the job
-static void act_calibration_discard(const menu_row_t *row) {
-    (void) row;
-    activity_request_stop(ACTIVITY_CALIBRATION, ACTIVITY_BY_BUTTON);
+/*
+ * At a result, Back asks first (ADR-020, gate 3, D6): Cancel goes back to the result as it was, Discard stops the job.
+ * Its title and question are the running job's, the calibration's when none runs (a tour opens it by its id)
+ */
+static const job_desc_t *discard_job(void) {
+    const job_desc_t *job = job_steps_of(activity_get());
+    return job_steps_has_steps(job) && job->discard != NULL ? job : &calibration_job;
 }
 
-static const menu_row_t rows_calibration_discard[] = {
-    {.label = "Discard what was found?", .kind = ROW_INFO},
-    {.label = "Discard", .kind = ROW_ACTION, .act = act_calibration_discard},
+
+static const char *discard_title(void) {
+    return discard_job()->title;
+}
+
+
+static const char *discard_question(void) {
+    return discard_job()->discard;
+}
+
+
+static void act_job_discard(const menu_row_t *row) {
+    (void) row;
+    activity_request_stop(discard_job()->activity, ACTIVITY_BY_BUTTON);
+}
+
+static const menu_row_t rows_job_discard[] = {
+    {.label = "", .kind = ROW_INFO, .label_now = discard_question},
+    {.label = "Discard", .kind = ROW_ACTION, .act = act_job_discard},
 };
-static const menu_page_t page_calibration_discard = {.kind = PAGE_DIALOG, .id = "calibration/discard",
-                                                     .title = "Calibration", .rows = rows_calibration_discard,
-                                                     .row_count = ROW_COUNT(rows_calibration_discard),
-                                                     .cancel_first = true};
+static const menu_page_t page_job_discard = {.kind = PAGE_DIALOG, .id = "discard", .title = "",
+                                             .title_now = discard_title, .rows = rows_job_discard,
+                                             .row_count = ROW_COUNT(rows_job_discard), .cancel_first = true};
 
 static const menu_row_t rows_settings[] = {
     {.label = "Calibration", .kind = ROW_PAGE, .page = &page_calibration},
@@ -1717,7 +1784,7 @@ static const menu_page_t page_main = {.id = "main", .title = "OpenTrickler", .ti
 static const menu_page_t *const all_pages[] = {
     &page_main, &page_charge, &page_wifi, &page_wifi_options, &page_settings, &page_calibration, &page_calibration_powder, &page_scale, &page_charge_settings,
     &page_display, &page_gate, &page_motors, &page_firmware,
-    &page_factory_reset, &page_calibration_discard, &page_ack_charge, &page_ack_cleanup, &page_update, &page_setup,
+    &page_factory_reset, &page_job_discard, &page_ack_charge, &page_ack_cleanup, &page_update, &page_setup,
     &page_start_faults,
 };
 #define ALL_PAGES_COUNT (sizeof(all_pages) / sizeof(all_pages[0]))
@@ -2071,127 +2138,49 @@ static void cleanup_key(frame_t *frame, menu_key_t key) {
 
 
 /*
- * The calibration's job (ADR-009 step 1, gate 4): each step its own screen, as mocked (calibration_12864.py). The
- * steps that ask the person are dialogs, Cancel or Stop at the left and the answer at the right; the cup's fill is a
- * job whose turn pours (each detent a bounded pour of the coarse tube) and whose click is Full (the owner,
- * 2026-11-25); the records found are notes ending in Keep or Save; the
- * others a job's screen, the weight or how far it is as the figure. Back stops it at any step, discarding what was
- * not kept.
+ * A job with steps (ADR-020, gate 3; job_steps.h): the calibration's parts, as mocked (calibration_12864.py). Its view
+ * is drawn as its step's kind of screen, from the job's own table: a dialog that asks, Cancel or Stop at the left and
+ * the answer at the right; a job's screen that waits, its figure and its line; one whose turn acts (the cup's fill),
+ * its click the answer and Back the way out (the title's "<", the owner, 2026-11-25); a result's notes ending in Keep
+ * or Save, whose Back asks first (D6). Back stops it at any other step, discarding what was not kept.
  */
-#define CALIBRATION_NOTES_LINES 4       // the 12864's lines of notes (menu_view_12864.c)
+static void notes_key(frame_t *frame, menu_key_t key, uint8_t last, bool notes, void (*back)(frame_t *frame),
+                      void (*press)(frame_t *frame));
+static void inplace_refused(const char *why);
+static const char *setting_detent(const char *path, const char *name, bool forward);
 
-// The right softkey's word at a step and the answer it sends; NULL where the step waits for nothing of the person
-static const char *calibration_answer_label(const calibration_status_t *cal, const char **answer) {
-    static const struct {
-        calibration_step_t step;
-        const char *label;
-        const char *answer;
-    } answers[] = {
-        {CALIBRATION_STEP_FILL, "It's full", "full"}, {CALIBRATION_STEP_KEEP, "Keep", "keep"},
-        {CALIBRATION_STEP_EMPTY, "Done", "done"}, {CALIBRATION_STEP_FAILED, "OK", "done"},
-        {CALIBRATION_STEP_PAUSED, "Go on", "go_on"}, {CALIBRATION_STEP_RESULT, "Save", "save"},
-    };
-    if (cal->step == CALIBRATION_STEP_CUP_ON) {
-        if (answer != NULL) {
-            *answer = "next";
-        }
-        return cal->part == CALIBRATION_PART_CUP ? "Next" : "Start";
-    }
-    for (size_t idx = 0; idx < sizeof(answers) / sizeof(answers[0]); idx += 1) {
-        if (answers[idx].step == cal->step) {
-            if (answer != NULL) {
-                *answer = answers[idx].answer;
-            }
-            return answers[idx].label;
-        }
-    }
-    return NULL;
+static const job_desc_t *steps_job(const frame_t *frame) {
+    const job_desc_t *job = job_steps_of(frame->job);
+    return job_steps_has_steps(job) ? job : NULL;
 }
 
 
-// The left softkey: Cancel before anything is turned, Stop once it pours; none where the step only ends
-static const char *calibration_left_label(calibration_step_t step) {
-    switch (step) {
-        case CALIBRATION_STEP_RUNNING:
-        case CALIBRATION_STEP_PAUSED:
-            return "Stop";
-        case CALIBRATION_STEP_EMPTY:
-        case CALIBRATION_STEP_FAILED:
-        case CALIBRATION_STEP_RESULT:
-            return "";
-        default:
-            return "Cancel";
+// A new step: its default focus, the answer where there is one
+static void steps_step_seen(frame_t *frame, const job_view_t *view) {
+    if (frame->step_known && frame->step_seen == view->step) {
+        return;
     }
+    frame->step_known = true;
+    frame->step_seen = view->step;
+    frame->editing = false;
+    frame->first = 0;
+    frame->at_end = false;
+    frame->focus = 0;
+    frame->softkey = view->step != NULL && view->step->key != NULL ? 1 : 0;
 }
 
 
-// The result's lines: the scale's records, or the powder's least speeds beside what they were
-static uint8_t calibration_result_lines(const calibration_status_t *cal, char label[][MENU_TEXT],
-                                        char value[][MENU_TEXT], bool *bold) {
+// A result's lines: the view's, then its note wrapped under them
+static uint8_t steps_result_lines(const job_view_t *view, char label[][MENU_TEXT], char value[][MENU_TEXT],
+                                  bool *bold) {
     uint8_t count = 0;
-    float seconds;
-    float poured;
-    const char *failure;
-    if (cal->part == CALIBRATION_PART_SCALE) {
-        snprintf(label[count], MENU_TEXT, "Settle time");
-        if (isnan(cal->scale.settle_s)) {
-            snprintf(value[count++], MENU_TEXT, "Not found");
-        }
-        else {
-            snprintf(value[count++], MENU_TEXT, "%.2f s", (double) cal->scale.settle_s);
-        }
-        if (cal->scale.lag_count > 0) {
-            snprintf(label[count], MENU_TEXT, "Lag, slow flow");
-            snprintf(value[count++], MENU_TEXT, "%.2f s", (double) cal->scale.lag_s[0]);
-            snprintf(label[count], MENU_TEXT, "Lag, fast flow");
-            snprintf(value[count++], MENU_TEXT, "%.2f s", (double) cal->scale.lag_s[cal->scale.lag_count - 1]);
-        }
-        // What Keep writes into the charge's steady and zero margins, only when it writes them
-        float margin;
-        if (calibration_margin_kept(&cal->scale, &margin)) {
-            snprintf(label[count], MENU_TEXT, "Charge margins");
-            snprintf(value[count++], MENU_TEXT, "%.3f", (double) margin);
-        }
-        seconds = cal->scale.seconds;
-        poured = cal->scale.poured;
-        failure = cal->scale.failure;
+    for (; count < view->row_count && count < MENU_ROWS_MAX; count += 1) {
+        snprintf(label[count], MENU_TEXT, "%s", view->row_label[count]);
+        snprintf(value[count], MENU_TEXT, "%s", view->row_value[count]);
+        bold[count] = view->row_bold[count];
     }
-    else {
-        const calibration_speeds_record_t *tubes[2] = {&cal->fine, &cal->coarse};
-        const float was[2] = {cal->was_fine_rps, cal->was_coarse_rps};
-        for (int idx = 0; idx < 2; idx += 1) {
-            bold[count] = true;
-            snprintf(label[count], MENU_TEXT, "%s", idx == 0 ? "Fine tube" : "Coarse tube");
-            value[count++][0] = '\0';
-            snprintf(label[count], MENU_TEXT, "Minimum");
-            if (isnan(tubes[idx]->least_rps)) {
-                snprintf(value[count++], MENU_TEXT, "Not found");
-            }
-            else {
-                snprintf(value[count++], MENU_TEXT, "%.2f rev/s", (double) tubes[idx]->least_rps);
-            }
-            snprintf(label[count], MENU_TEXT, "Was");
-            snprintf(value[count++], MENU_TEXT, "%.2f rev/s", (double) was[idx]);
-            if (idx == 0) {
-                // Its weight a turn, kept as step 2's first figure for this powder
-                snprintf(label[count], MENU_TEXT, "A turn");
-                if (isfinite(cal->fine.stream_per_turn) && cal->fine.stream_per_turn > 0.0f) {
-                    snprintf(value[count++], MENU_TEXT, "%.3f", (double) cal->fine.stream_per_turn);
-                }
-                else {
-                    snprintf(value[count++], MENU_TEXT, "Not found");
-                }
-            }
-        }
-        seconds = cal->fine.seconds + cal->coarse.seconds;
-        poured = cal->fine.poured + cal->coarse.poured;
-        failure = cal->fine.failure[0] != '\0' ? cal->fine.failure : cal->coarse.failure;
-    }
-    snprintf(label[count], MENU_TEXT, "Took");
-    snprintf(value[count++], MENU_TEXT, "%.1f min, %.0f", (double) (seconds / 60.0f), (double) poured);
-    // Why an item was not found, as the web says it: its lines under Took
     uint8_t first = count;
-    count = wrap_into(failure, false, label, bold, count);
+    count = wrap_into(view->note, false, label, bold, count);
     for (uint8_t idx = first; idx < count; idx += 1) {
         value[idx][0] = '\0';
     }
@@ -2199,98 +2188,169 @@ static uint8_t calibration_result_lines(const calibration_status_t *cal, char la
 }
 
 
-// The notes' first line when scrolled to their end, their button a line of its own
-static uint8_t calibration_last_first(const calibration_status_t *cal) {
+// The first line a result shows at its end, its button a line of its own
+static uint8_t steps_last_first(const job_view_t *view) {
     char label[MENU_ROWS_MAX][MENU_TEXT];
     char value[MENU_ROWS_MAX][MENU_TEXT];
     bool bold[MENU_ROWS_MAX] = {false};
-    int lines = calibration_result_lines(cal, label, value, bold) + 1;
-    return (uint8_t) (lines > CALIBRATION_NOTES_LINES ? lines - CALIBRATION_NOTES_LINES : 0);
+    int lines = steps_result_lines(view, label, value, bold) + 1;
+    return (uint8_t) (lines > nav_lines_shown ? lines - nav_lines_shown : 0);
 }
 
 
-// A new step: its default focus, the answer where there is one
-static void calibration_step_seen(frame_t *frame, const calibration_status_t *cal) {
-    if (frame->action_seen == (uint8_t) cal->step) {
-        return;
+// The step's answer, by button; refused (a setting refused what a result keeps), the setting's own words
+static void steps_answer(const job_desc_t *job, const job_step_t *step) {
+    char why[128];
+    if (job->answer(step->answer, ACTIVITY_BY_BUTTON, why, sizeof(why)) == JOB_ANSWER_REFUSED && why[0] != '\0') {
+        push_message_wrapped("Not kept", why);
     }
-    frame->action_seen = (uint8_t) cal->step;
-    frame->editing = false;
-    frame->first = 0;
-    frame->at_end = false;
-    frame->focus = 0;
-    frame->softkey = calibration_answer_label(cal, NULL) != NULL ? 1 : 0;
 }
 
 
-static void calibration_key(frame_t *frame, menu_key_t key) {
-    calibration_status_t cal;
-    calibration_get_status(&cal);
-    calibration_step_seen(frame, &cal);
-    const char *answer = NULL;
-    const char *label = calibration_answer_label(&cal, &answer);
-    if (key == MENU_KEY_BACK) {
-        // At the result, what was found is asked about before it is thrown away (the PR's review, U3); else a stop
-        if (cal.step == CALIBRATION_STEP_RESULT) {
-            push_page(&page_calibration_discard);
+// A result's Back, from the key or its title: the job's discard question first
+static void steps_back(frame_t *frame) {
+    (void) frame;
+    push_page(&page_job_discard);
+}
+
+
+static void steps_press(frame_t *frame) {
+    const job_desc_t *job = steps_job(frame);
+    job_view_t view;
+    job->view(&view);
+    if (view.step != NULL && view.step->kind == JOB_STEP_RESULT) {
+        steps_answer(job, view.step);
+    }
+}
+
+
+// A control's rows: its action, then its settings' fields
+static int control_rows(const job_step_t *step) {
+    int rows = 1;
+    while (step->fields != NULL && step->fields[rows - 1] != NULL) {
+        rows += 1;
+    }
+    return rows;
+}
+
+
+/*
+ * A control (the walk's speeds, as mocked): the focus from the title (Back) down its rows to its two softkeys. Its
+ * action's row is clicked to act ("Try it"); a setting's row is clicked to set it, the turn moving it a detent live, a
+ * click or Back ending it, its store left to the answer (Save); Cancel and the title ask the discard question
+ */
+static void steps_control_key(frame_t *frame, const job_desc_t *job, const job_step_t *step, menu_key_t key) {
+    int rows = control_rows(step);
+    if (frame->editing) {
+        if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
+            const char *why = setting_detent(step->path, step->fields[frame->focus - 1], key == MENU_KEY_NEXT);
+            if (why != NULL) {
+                frame->editing = false;
+                inplace_refused(why);
+            }
         }
         else {
-            activity_request_stop(ACTIVITY_CALIBRATION, ACTIVITY_BY_BUTTON);
+            frame->editing = false;
         }
         return;
     }
+    if (key == MENU_KEY_NEXT) {
+        frame->focus = (int8_t) (frame->focus < rows + 1 ? frame->focus + 1 : rows + 1);
+        return;
+    }
+    if (key == MENU_KEY_PREV) {
+        frame->focus = (int8_t) (frame->focus > -1 ? frame->focus - 1 : -1);
+        return;
+    }
+    if (frame->focus == 0) {
+        char why[128];
+        job->answer(step->action_answer, ACTIVITY_BY_BUTTON, why, sizeof(why));
+    }
+    else if (frame->focus > 0 && frame->focus < rows) {
+        frame->editing = true;
+    }
+    else if (frame->focus == rows + 1) {
+        steps_answer(job, step);
+    }
+    else {
+        steps_back(frame);          // the title, or Cancel
+    }
+}
 
-    if (cal.step == CALIBRATION_STEP_FILL) {
-        // The knob turns the coarse tube: right pours, left reverses, a detent a bounded turn; the click is Full,
-        // Back cancels (above: the title's "<")
-        if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
-            calibration_pour_detent(key == MENU_KEY_NEXT);
+
+static void steps_key(frame_t *frame, const job_desc_t *job, menu_key_t key) {
+    job_view_t view;
+    job->view(&view);
+    steps_step_seen(frame, &view);
+    const job_step_t *step = view.step;
+    if (key == MENU_KEY_BACK) {
+        if (frame->editing) {
+            frame->editing = false;         // a speed being set: Back ends its setting, the walk goes on
         }
-        else if (key == MENU_KEY_ENTER) {
-            calibration_answer("full", ACTIVITY_BY_BUTTON);
+        else if (step != NULL && (step->kind == JOB_STEP_RESULT || step->out_asks)) {
+            steps_back(frame);
+        }
+        else {
+            activity_request_stop(job->activity, ACTIVITY_BY_BUTTON);
         }
         return;
     }
-
-    if (cal.step == CALIBRATION_STEP_RESULT) {
-        // As on a notes page: turned a line at a time, or a click turns the page, to the end, so the result is read
-        // on the way; Keep or Save is reached the moment it shows, and a click there keeps them
-        uint8_t last = calibration_last_first(&cal);
+    if (step != NULL && step->kind == JOB_STEP_CONTROL) {
+        steps_control_key(frame, job, step, key);
+        return;
+    }
+    if (step != NULL && step->kind == JOB_STEP_CHOOSE) {
+        // A list: the knob from the title (Back) down its rows, a click the focused row's answer, or Back's
+        int rows = 0;
+        while (step->choices[rows].label != NULL) {
+            rows += 1;
+        }
         if (key == MENU_KEY_NEXT) {
-            frame->first = (uint8_t) (frame->first < last ? frame->first + 1 : last);
+            frame->focus = (int8_t) (frame->focus < rows - 1 ? frame->focus + 1 : rows - 1);
         }
         else if (key == MENU_KEY_PREV) {
-            frame->first = (uint8_t) (frame->first > 0 ? frame->first - 1 : 0);
+            frame->focus = (int8_t) (frame->focus > -1 ? frame->focus - 1 : -1);
+        }
+        else if (key == MENU_KEY_ENTER && frame->focus >= 0) {
+            char why[128];
+            job->answer(step->choices[frame->focus].answer, ACTIVITY_BY_BUTTON, why, sizeof(why));
         }
         else if (key == MENU_KEY_ENTER) {
-            if (frame->first >= last) {
-                // Refused, nothing is kept: the setting's own words, and the result stays
-                char why[128];
-                if (!calibration_save(ACTIVITY_BY_BUTTON, why, sizeof(why)) && why[0] != '\0') {
-                    push_message_wrapped("Not kept", why);
-                }
-            }
-            else {
-                frame->first = (uint8_t) (frame->first + CALIBRATION_NOTES_LINES < last ?
-                                          frame->first + CALIBRATION_NOTES_LINES : last);
-            }
+            activity_request_stop(job->activity, ACTIVITY_BY_BUTTON);
         }
-        frame->at_end = frame->first >= last;
         return;
     }
-
-    // A dialog or a job's screen: the knob between the softkeys there are, a click does the focused one
-    bool left = calibration_left_label(cal.step)[0] != '\0';
+    if (step != NULL && step->kind == JOB_STEP_ADJUST) {
+        // The turn acts (the fill: right pours, left reverses, a detent a bounded turn); the click is the answer
+        if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
+            job->turn(key == MENU_KEY_NEXT);
+        }
+        else if (key == MENU_KEY_ENTER) {
+            steps_answer(job, step);
+        }
+        return;
+    }
+    if (step != NULL && step->kind == JOB_STEP_RESULT) {
+        notes_key(frame, key, steps_last_first(&view), true, steps_back, steps_press);
+        return;
+    }
+    // A dialog or a job's screen: the knob between the softkeys there are, a click does the focused one. At no step
+    // yet (starting) its one key is Cancel
+    bool left = step == NULL || step->out != NULL;
+    const char *label = step != NULL ? step->key : NULL;
     if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
         frame->softkey = (int8_t) (label == NULL ? 0 : (!left ? 1 : (key == MENU_KEY_NEXT ? 1 : 0)));
         return;
     }
     if (key == MENU_KEY_ENTER) {
-        if (frame->softkey == 1 && answer != NULL) {
-            calibration_answer(answer, ACTIVITY_BY_BUTTON);
+        if (frame->softkey == 1 && label != NULL) {
+            steps_answer(job, step);
+        }
+        else if (left && step != NULL && step->out_asks) {
+            steps_back(frame);
         }
         else if (left) {
-            activity_request_stop(ACTIVITY_CALIBRATION, ACTIVITY_BY_BUTTON);
+            activity_request_stop(job->activity, ACTIVITY_BY_BUTTON);
         }
     }
 }
@@ -2312,8 +2372,9 @@ static void job_key(frame_t *frame, menu_key_t key) {
         cleanup_key(frame, key);
         return;
     }
-    if (frame->job == ACTIVITY_CALIBRATION) {
-        calibration_key(frame, key);
+    const job_desc_t *steps = steps_job(frame);
+    if (steps != NULL) {
+        steps_key(frame, steps, key);
         return;
     }
     if (key == MENU_KEY_BACK || (key == MENU_KEY_ENTER && frame->softkey == 0)) {
@@ -2439,20 +2500,27 @@ static void inplace_refused(const char *why) {
 }
 
 
+// A setting's number moved a detent by its edit_step, within its limits, written live through the API's checks: NULL,
+// or why it was refused
+static const char *setting_detent(const char *path, const char *name, bool forward) {
+    const setting_field_t *field = settings_field(path, name);
+    char text[16];
+    if (field == NULL || !settings_read_text(path, name, text, sizeof(text))) {
+        return NULL;
+    }
+    float value = strtof(text, NULL) + (forward ? field->edit_step : -field->edit_step);
+    value = !isnan(field->min) && value < field->min ? field->min : value;
+    value = !isnan(field->max) && value > field->max ? field->max : value;
+    snprintf(text, sizeof(text), "%.*f", step_decimals(field->edit_step) + 1, (double) value);
+    return settings_write(path, name, text);
+}
+
+
 // The keys while a value is set in place: the turn changes it, a click stores it, Back puts it back
 static void inplace_key(frame_t *frame, const menu_row_t *row, menu_key_t key) {
     // A number: each detent written live through the API's checks, stored at the click
-    const setting_field_t *field = settings_field(row->path, row->name);
     if (key == MENU_KEY_NEXT || key == MENU_KEY_PREV) {
-        char text[16];
-        if (field == NULL || !settings_read_text(row->path, row->name, text, sizeof(text))) {
-            return;
-        }
-        float value = strtof(text, NULL) + (key == MENU_KEY_NEXT ? field->edit_step : -field->edit_step);
-        value = !isnan(field->min) && value < field->min ? field->min : value;
-        value = !isnan(field->max) && value > field->max ? field->max : value;
-        snprintf(text, sizeof(text), "%.*f", step_decimals(field->edit_step) + 1, (double) value);
-        const char *why = settings_write(row->path, row->name, text);
+        const char *why = setting_detent(row->path, row->name, key == MENU_KEY_NEXT);
         if (why != NULL) {
             frame->editing = false;
             inplace_refused(why);
@@ -2572,6 +2640,66 @@ static void list_key(frame_t *frame, menu_key_t key, int count) {
 }
 
 
+/*
+ * A card's or notes' knob and click (a page's, a job's result): turned a line at a time; turned up past the top, the
+ * title is focused (focus -1), and a click there is Back. On notes a click turns a page, so they are read on the way,
+ * and at their end presses their button. last: the first line shown at the end
+ */
+static void notes_key(frame_t *frame, menu_key_t key, uint8_t last, bool notes, void (*back)(frame_t *frame),
+                      void (*press)(frame_t *frame)) {
+    if (frame->focus < 0) {
+        if (key == MENU_KEY_NEXT) {
+            frame->focus = 0;
+        }
+        else if (key == MENU_KEY_ENTER) {
+            back(frame);
+        }
+        return;
+    }
+    if (frame->at_end) {
+        frame->first = last;
+    }
+    if (key == MENU_KEY_NEXT && frame->first < last) {
+        frame->first += 1;
+    }
+    else if (key == MENU_KEY_PREV) {
+        if (frame->first > 0) {
+            frame->first -= 1;
+        }
+        else {
+            frame->focus = -1;
+        }
+    }
+    else if (key == MENU_KEY_ENTER && notes) {
+        if (frame->first >= last) {
+            press(frame);
+        }
+        else {
+            frame->first = (uint8_t) (frame->first + nav_lines_shown < last ? frame->first + nav_lines_shown : last);
+        }
+    }
+    frame->at_end = frame->focus >= 0 && frame->first >= last;
+}
+
+
+static void page_back(frame_t *frame) {
+    (void) frame;
+    pop();
+}
+
+
+// A page's notes pressed at their end: their button, its action row
+static void page_press(frame_t *frame) {
+    char lines[MENU_ROWS_MAX][MENU_TEXT];
+    bool bolds[MENU_ROWS_MAX];
+    const menu_row_t *button;
+    page_lines(frame->page, lines, nav_values_unused, bolds, &button);
+    if (button != NULL) {
+        button->act(button);
+    }
+}
+
+
 // A card, a dialog or notes: their own keys
 static void page_kind_key(frame_t *frame, menu_key_t key) {
     const menu_page_t *page = frame->page;
@@ -2628,47 +2756,7 @@ static void page_kind_key(frame_t *frame, menu_key_t key) {
         }
         return;
     }
-    // As on a list: turned up past the top, the title is focused (focus -1), and a click there is Back
-    if (frame->focus < 0) {
-        if (key == MENU_KEY_NEXT) {
-            frame->focus = 0;
-        }
-        else if (key == MENU_KEY_ENTER) {
-            pop();
-        }
-        return;
-    }
-    uint8_t last = page_last_first(page);
-    if (frame->at_end) {
-        frame->first = last;
-    }
-    if (key == MENU_KEY_NEXT && frame->first < last) {
-        frame->first += 1;
-    }
-    else if (key == MENU_KEY_PREV) {
-        if (frame->first > 0) {
-            frame->first -= 1;
-        }
-        else {
-            frame->focus = -1;
-        }
-    }
-    else if (key == MENU_KEY_ENTER && page->kind == PAGE_NOTES) {
-        // At the end a click presses the button; before it, it turns the page, so the notes are read on the way
-        if (frame->first >= last) {
-            char lines[MENU_ROWS_MAX][MENU_TEXT];
-            bool bolds[MENU_ROWS_MAX];
-            const menu_row_t *button;
-            page_lines(page, lines, nav_values_unused, bolds, &button);
-            if (button != NULL) {
-                button->act(button);
-            }
-        }
-        else {
-            frame->first = (uint8_t) (frame->first + nav_lines_shown < last ? frame->first + nav_lines_shown : last);
-        }
-    }
-    frame->at_end = frame->focus >= 0 && frame->first >= last;
+    notes_key(frame, key, page_last_first(page), page->kind == PAGE_NOTES, page_back, page_press);
 }
 
 
@@ -2854,11 +2942,11 @@ bool menu_nav_goto(const char *id) {
     if (wanted == NULL || menu_nav_in_job()) {
         return false;
     }
-    // A page no row opens sits over the page it is opened from: a start's acknowledgement, a result's discard, the
-    // Wi-Fi's options (its notes' button)
+    // A page no row opens sits over the page it is opened from: a start's acknowledgement, a result's discard (over
+    // the calibration's page, whose job has one), the Wi-Fi's options (its notes' button)
     const menu_page_t *under = wanted == &page_ack_charge ? &page_charge :
                                wanted == &page_ack_cleanup ? &page_main :
-                               wanted == &page_calibration_discard ? &page_calibration :
+                               wanted == &page_job_discard ? &page_calibration :
                                wanted == &page_wifi_options ? &page_wifi : NULL;
     const menu_page_t *path[MENU_FRAMES_MAX];
     int depth = 0;
@@ -2897,8 +2985,7 @@ static void screen_marks(menu_screen_t *screen) {
     screen->mark_station = strcmp(info.mode, "station") == 0 && info.address[0] != '\0';
     screen->mark_access_point = strcmp(info.mode, "access_point") == 0;
     activity_t job = activity_get();
-    bool job_remote = (job == ACTIVITY_CHARGE || job == ACTIVITY_CLEANUP || job == ACTIVITY_UPDATE ||
-                       job == ACTIVITY_CALIBRATION) &&
+    bool job_remote = activity_is_job(job) &&
                       (activity_job_by() == ACTIVITY_BY_API || activity_job_by() == ACTIVITY_BY_CONSOLE);
     screen->mark_remote = job_remote || http_server_wrote_within(MENU_REMOTE_MS);
     screen->mark_simulated = scale_simulation_is_on();
@@ -2925,7 +3012,7 @@ static void screen_dialog(menu_screen_t *screen, const menu_page_t *page, const 
             snprintf(screen->softkey_right, MENU_TEXT, "%s", row->label);
         }
         else {
-            screen_row(screen, row->label, "", false);
+            screen_row(screen, row->label_now != NULL ? row->label_now() : row->label, "", false);
         }
     }
     snprintf(screen->softkey_left, MENU_TEXT, "Cancel");
@@ -3020,6 +3107,10 @@ static void screen_setup(menu_screen_t *screen, const menu_page_t *page, const f
             setup_driver_line(other, sizeof(other), "Fine", SELECT_FINE_TRICKLER_MOTOR);
             setup_lines(screen, "Set up: Motors", line, other, "Continue on your phone.");
             break;
+        case STAGE_GATE:
+            // The walk, once started on the phone, shows its own screens here: a job's screen is over every page
+            setup_lines(screen, "Set up: Servo gate", "Is a servo gate fitted?", "Answer on your phone.", NULL);
+            break;
         case STAGE_READY:
             setup_lines(screen, "Set up: Ready", "Ready.", "Finish on your phone.", NULL);
             break;
@@ -3087,7 +3178,7 @@ static void screen_page(menu_screen_t *screen, const frame_t *frame) {
         if (row->value != NULL) {
             row->value(row, value, sizeof(value));
         }
-        bool opens = row->kind == ROW_PAGE || row->kind == ROW_CHOICE || row->kind == ROW_NUMBER;
+        bool opens = row->kind == ROW_PAGE || row->kind == ROW_CHOICE || row->kind == ROW_NUMBER || row->opens;
         screen->row_info[screen->row_count] = row->kind == ROW_INFO;
         screen->row_name[screen->row_count] = row->kind == ROW_CHOICE;
         screen_row(screen, row_label(row), value, opens);
@@ -3178,115 +3269,98 @@ static const char *charge_state_text(const char *state) {
 }
 
 
-// The title a part's own screens have: the cup's, the scale's, or the powder's name
-static const char *calibration_part_title(const calibration_status_t *cal) {
-    if (cal->part == CALIBRATION_PART_POWDER && cal->profile >= 0) {
-        return profile_get_name((uint16_t) cal->profile);
+// A job with steps: its view as its step's kind of screen (steps_key)
+static void screen_steps(menu_screen_t *screen, frame_t *frame, const job_desc_t *job) {
+    job_view_t view;
+    job->view(&view);
+    steps_step_seen(frame, &view);
+    snprintf(screen->id, sizeof(screen->id), "job/%s", activity_name(job->activity));
+    const job_step_t *step = view.step;
+    if (step == NULL) {
+        snprintf(screen->title, sizeof(screen->title), "%s", job->title);
+        snprintf(screen->softkey_left, MENU_TEXT, "Cancel");
+        screen->softkey_focus = frame->softkey;
+        return;
     }
-    return cal->part == CALIBRATION_PART_SCALE ? "Scale" : "Cup";
-}
-
-
-static void calibration_dialog(menu_screen_t *screen, const char *title, const char *line1, const char *line2,
-                               const char *line3) {
-    screen->kind = MENU_SCREEN_DIALOG;
-    snprintf(screen->title, sizeof(screen->title), "%s", title);
-    screen_row(screen, line1, "", false);
-    if (line2 != NULL) {
-        screen_row(screen, line2, "", false);
-    }
-    if (line3 != NULL) {
-        screen_row(screen, line3, "", false);
-    }
-}
-
-
-static void calibration_weight_figure(menu_screen_t *screen, float weight) {
-    format_weight(weight, screen->figure, sizeof(screen->figure));
-}
-
-
-static void screen_calibration(menu_screen_t *screen, frame_t *frame) {
-    calibration_status_t cal;
-    calibration_get_status(&cal);
-    calibration_step_seen(frame, &cal);
-    snprintf(screen->id, sizeof(screen->id), "job/calibration");
+    snprintf(screen->title, sizeof(screen->title), "%s", job_steps_title(&view));
     char line[MENU_TEXT];
-    char weight[16];
-    switch (cal.step) {
-        case CALIBRATION_STEP_CUP_ON:
-            if (cal.part == CALIBRATION_PART_POWDER) {
-                // The powder calibrated is the one in the hopper
-                snprintf(line, sizeof(line), "%s in the hopper", calibration_part_title(&cal));
-                calibration_dialog(screen, calibration_part_title(&cal), line, "Put the empty cup", "on the scale");
-            }
-            else if (cal.part == CALIBRATION_PART_SCALE) {
-                // Its runs pour powder too: an empty hopper is "Fine tube: no powder" only after them
-                calibration_dialog(screen, calibration_part_title(&cal), "Powder in the hopper", "Put the empty cup",
-                                   "on the scale");
-            }
-            else {
-                calibration_dialog(screen, calibration_part_title(&cal), "Put the empty cup", "on the scale", NULL);
+    switch (step->kind) {
+        case JOB_STEP_ASK:
+            screen->kind = MENU_SCREEN_DIALOG;
+            for (int idx = 0; idx < JOB_STEP_LINES; idx += 1) {
+                if (job_steps_line(step, idx, view.text, line, sizeof(line))) {
+                    screen_row(screen, line, "", false);
+                }
             }
             break;
-        case CALIBRATION_STEP_ZEROING:
-            snprintf(screen->title, sizeof(screen->title), "Zeroing");
-            calibration_weight_figure(screen, cal.weight);
+        case JOB_STEP_WAIT:
+            snprintf(screen->figure, sizeof(screen->figure), "%s", view.figure);
+            snprintf(screen->unit, sizeof(screen->unit), "%s", view.unit);
+            if (job_steps_line(step, 0, view.text, line, sizeof(line))) {
+                snprintf(screen->context, MENU_TEXT, "%s", line);
+            }
             break;
-        case CALIBRATION_STEP_FILL:
-            // A job whose turn moves the coarse tube: the powder in the cup as the figure, what the knob does under
-            // it; Full is the click, drawn focused; no Cancel softkey the knob could not reach: Back cancels, the
-            // title's "<" says so (the owner, 2026-11-25)
-            snprintf(screen->title, sizeof(screen->title), "Fill the cup");
+        case JOB_STEP_ADJUST:
+            // Its answer is the click, drawn focused; no softkey the knob could not reach: Back is the way out, the
+            // title's "<" says so
             screen->title_back = true;
-            calibration_weight_figure(screen, cal.weight);
-            snprintf(screen->context, MENU_TEXT, "Rotate to dispense");
+            snprintf(screen->figure, sizeof(screen->figure), "%s", view.figure);
+            snprintf(screen->unit, sizeof(screen->unit), "%s", view.unit);
+            if (job_steps_line(step, 0, view.text, line, sizeof(line))) {
+                snprintf(screen->context, MENU_TEXT, "%s", line);
+            }
             screen->softkey_left[0] = '\0';
-            snprintf(screen->softkey_right, MENU_TEXT, "It's full");
+            snprintf(screen->softkey_right, MENU_TEXT, "%s", step->key);
             screen->softkey_focus = 1;
             return;
-        case CALIBRATION_STEP_KEEP:
-            format_weight(cal.capacity, weight, sizeof(weight));
-            snprintf(line, sizeof(line), "It holds %s", weight);
-            calibration_dialog(screen, "Cup", line, "Keep it as its capacity?", NULL);
-            break;
-        case CALIBRATION_STEP_EMPTY:
-            calibration_dialog(screen, "Empty the cup", "Then put it back", "on the scale", NULL);
-            break;
-        case CALIBRATION_STEP_RUNNING:
-            snprintf(screen->title, sizeof(screen->title), "Calibrating");
-            snprintf(screen->figure, sizeof(screen->figure), "%d", cal.progress);
-            snprintf(screen->unit, sizeof(screen->unit), "%%");
-            snprintf(screen->context, MENU_TEXT, "%s", cal.line);
-            break;
-        case CALIBRATION_STEP_PAUSED:
-            snprintf(line, sizeof(line), "%s", cal.line);
-            calibration_dialog(screen, "Empty the cup", line, "Then go on", NULL);
-            break;
-        case CALIBRATION_STEP_RESULT: {
-            screen->kind = MENU_SCREEN_NOTES;
-            snprintf(screen->title, sizeof(screen->title), "%s", calibration_part_title(&cal));
+        case JOB_STEP_CONTROL: {
+            // Its action's row, its value the view's ("2 of 3" while it acts), then the settings' rows as a page
+            // shows them; the focus as the cleanup's: -1 the title, the rows, past them the softkeys. Its kind is the
+            // cleanup's too: a job's kind draws a figure, not rows
+            screen->kind = MENU_SCREEN_CONTROL;
             screen->title_back = true;
-            screen->row_count = calibration_result_lines(&cal, screen->row_label, screen->row_value, screen->row_bold);
-            uint8_t last = calibration_last_first(&cal);
-            screen->first = frame->first > last ? last : frame->first;
-            screen->focus = 0;
-            snprintf(screen->button, MENU_TEXT, "%s", cal.part == CALIBRATION_PART_SCALE ? "Keep" : "Save");
-            screen->button_reached = screen->first >= last;
+            screen_row(screen, step->action, view.text, false);
+            for (int idx = 0; step->fields != NULL && step->fields[idx] != NULL; idx += 1) {
+                const setting_field_t *field = settings_field(step->path, step->fields[idx]);
+                menu_row_t row = {.path = step->path, .name = step->fields[idx]};
+                char value[MENU_TEXT];
+                value_setting_step(&row, value, sizeof(value));
+                screen_row(screen, field == NULL ? step->fields[idx] :
+                                   (field->short_label != NULL ? field->short_label : field->label), value, false);
+            }
+            int rows = screen->row_count;
+            screen->focus = (int8_t) (frame->focus < 0 ? -1 : (frame->focus < rows ? frame->focus : rows));
+            screen->softkey_focus = (int8_t) (frame->focus == rows ? 0 : (frame->focus == rows + 1 ? 1 : -1));
+            screen->editing = frame->editing;
+            snprintf(screen->softkey_left, MENU_TEXT, "%s", step->out != NULL ? step->out : "");
+            snprintf(screen->softkey_right, MENU_TEXT, "%s", step->key != NULL ? step->key : "");
+            return;
+        }
+        case JOB_STEP_CHOOSE:
+            // As a choice's page: a row for each, the focus from the first; Back the way out
+            screen->kind = MENU_SCREEN_LIST;
+            screen->title_back = true;
+            for (const job_choice_t *choice = step->choices; choice->label != NULL; choice += 1) {
+                screen_row(screen, choice->label, "", false);
+            }
+            screen->focus = frame->focus;
+            screen->softkey_left[0] = '\0';
+            return;
+        case JOB_STEP_RESULT: {
+            screen->kind = MENU_SCREEN_NOTES;
+            screen->title_back = true;
+            screen->row_count = steps_result_lines(&view, screen->row_label, screen->row_value, screen->row_bold);
+            uint8_t last = steps_last_first(&view);
+            screen->first = frame->at_end || frame->first > last ? last : frame->first;
+            screen->focus = frame->focus < 0 ? -1 : 0;
+            snprintf(screen->button, MENU_TEXT, "%s", step->key);
+            screen->button_reached = screen->first >= last && screen->focus >= 0;
             screen->softkey_left[0] = '\0';
             return;
         }
-        case CALIBRATION_STEP_FAILED:
-            // Said as a failure, never as something kept (the owner, 2026-11-25: "Its records are kept" read as done)
-            calibration_dialog(screen, "Not calibrated", cal.failure, "Nothing changed", NULL);
-            break;
-        default:
-            snprintf(screen->title, sizeof(screen->title), "Calibration");
-            break;
     }
-    const char *label = calibration_answer_label(&cal, NULL);
-    snprintf(screen->softkey_left, MENU_TEXT, "%s", calibration_left_label(cal.step));
-    snprintf(screen->softkey_right, MENU_TEXT, "%s", label != NULL ? label : "");
+    snprintf(screen->softkey_left, MENU_TEXT, "%s", step->out != NULL ? step->out : "");
+    snprintf(screen->softkey_right, MENU_TEXT, "%s", step->key != NULL ? step->key : "");
     screen->softkey_focus = frame->softkey;
 }
 
@@ -3299,8 +3373,9 @@ static void screen_job(menu_screen_t *screen, frame_t *frame) {
     screen->edit_at = -1;
     snprintf(screen->softkey_left, MENU_TEXT, "Stop");
 
-    if (frame->job == ACTIVITY_CALIBRATION) {
-        screen_calibration(screen, frame);
+    const job_desc_t *steps = steps_job(frame);
+    if (steps != NULL) {
+        screen_steps(screen, frame, steps);
         return;
     }
 

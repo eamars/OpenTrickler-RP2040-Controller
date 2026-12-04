@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "activity.h"
+#include "job_steps.h"
 #include "common.h"
 #include "events.h"
 #include "neopixel_led.h"
@@ -91,6 +92,8 @@ uint8_t charge_mode_menu(void);
 // The charge's state in its own words ("Waiting for Zero", "Target: 30.00", a fault's reason), as the screen
 // shows it (ADR-010, gate 4)
 const char *charge_mode_get_title(void);
+// The charge as a job (ADR-020, gate 3): one screen, no steps
+extern const job_desc_t charge_job;
 bool charge_mode_config_save(void);
 
 // The seconds of the throw under way, or of the last one (ADR-003's GET /api/v1/charge; the screen's own figure)
@@ -110,6 +113,9 @@ charge_mode_state_t charge_mode_get_state(void);
 // through the settings' table only
 const eeprom_charge_mode_data_t *charge_mode_get_stored(void);
 bool charge_mode_target_fits(float target);
+// A weight as a person reads it, on the screen and the web: at the charge's decimal places, live; "no reading" for
+// none (ADR-020, gate 3: the menu's and a job's steps' one way)
+void charge_mode_weight_text(float weight, char *out, size_t room);
 // The same at other decimals: a change of decimal places is refused for a target they cannot show (review D2)
 bool charge_mode_target_fits_at(float target, decimal_places_t places);
 

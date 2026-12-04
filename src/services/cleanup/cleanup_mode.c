@@ -67,6 +67,11 @@ static void cleanup_mode_log(event_kind_t kind, activity_by_t by, event_reason_t
 
 
 // The cleanup's state in its own words, as the screen shows it (ADR-010, gate 4)
+const job_desc_t cleanup_job = {
+    .activity = ACTIVITY_CLEANUP, .title = "Purge", .word = "Purging", .path = "/api/v1/purge",
+};
+
+
 const char *cleanup_mode_get_title(void) {
     return title_string;
 }

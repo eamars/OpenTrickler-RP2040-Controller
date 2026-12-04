@@ -1,32 +1,17 @@
 #ifndef SERVO_GATE_H_
 #define SERVO_GATE_H_
-
+/*
+ * The servo gate: two shutters, each on a servo of its own, between the tricklers and the cup. The rest of the
+ * firmware asks it as the gate (gate.h), handed over by the start-up's wiring; no module below it names it.
+ *
+ * Its record in the EEPROM: each shutter's two ends as a share of the 20 ms period at 50 Hz, and the two speeds. A
+ * person and a client see each end as the servo's position, 0 to 100 % (ADR-020, gate 4): the settings' table converts
+ * it, and the record is as it was.
+ */
+#include <stdbool.h>
 #include <stdint.h>
-#include <FreeRTOS.h>
-#include <queue.h>
-#include <semphr.h>
-
-#include <stdbool.h>    
 
 #include "gate.h"       // its ratio and states: the gate's, which the rest of the firmware asks (ADR-006, gate 9)
-
-
-/**
- * Control queue payload (ratio-only)
- *
- * Ratio convention:
- *   0.0  = OPEN
- *   1.0  = CLOSED
- *  -1.0  = DISABLED
- *
- * Any value between 0.0 and 1.0 is proportional.
- */
- 
-/*typedef struct {
-    float ratio;
-    bool block_wait;
-} servo_gate_cmd_t;
- */
 
 typedef struct {
     uint16_t servo_gate_config_rev;
@@ -35,21 +20,9 @@ typedef struct {
     float shutter0_open_duty_cycle;
     float shutter1_close_duty_cycle;
     float shutter1_open_duty_cycle;
-    float shutter_close_speed_pct_s;  // Per shutter speed (percentage per second)
-    float shutter_open_speed_pct_s;  // Per shutter speed (percentage per second)
+    float shutter_close_speed_pct_s;  // Per shutter speed (full travels a second)
+    float shutter_open_speed_pct_s;  // Per shutter speed (full travels a second)
 } eeprom_servo_gate_config_t;
-
-
-typedef struct {
-    eeprom_servo_gate_config_t eeprom_servo_gate_config;
-    gate_state_t gate_state;
-    gate_ratio_t gate_ratio;  // 0.0 = OPEN, 1.0 = CLOSED, -1.0 = DISABLED
-    // RTOS control
-    TaskHandle_t control_task_handler;
-    QueueHandle_t control_queue;
-    SemaphoreHandle_t move_ready_semphore;
-} servo_gate_t;
-
 
 #ifdef __cplusplus
 extern "C" {

@@ -22,6 +22,7 @@
 #include "scale.h"
 #include "display.h"
 #include "calibration.h"
+#include "gate_walk.h"
 #include "charge_mode.h"
 #include "charge_profiles.h"
 #include "cleanup_mode.h"
@@ -145,10 +146,19 @@ int main()
         printf("Jobs: no room for the job task\n");
         assert(false);
     }
-    jobs_register(ACTIVITY_CHARGE, charge_mode_menu);
-    jobs_register(ACTIVITY_CLEANUP, cleanup_mode_menu);
-    jobs_register(ACTIVITY_UPDATE, update_mode_menu);
-    jobs_register(ACTIVITY_CALIBRATION, calibration_job_run);
+    // Each with its description (ADR-020, gate 3): the PC build checks the tables (tests/host/job_steps_test.c)
+    if (!jobs_register(&charge_job, charge_mode_menu) || !jobs_register(&cleanup_job, cleanup_mode_menu) ||
+        !jobs_register(&update_job, update_mode_menu) || !jobs_register(&calibration_job, calibration_job_run)) {
+        printf("Jobs: a job was not taken\n");
+        assert(false);
+    }
+#if FEATURE_SERVO_GATE
+    // The gate set up by watching it (ADR-020, gate 4): a job of the gate's, only where the build carries one
+    if (!jobs_register(&gate_walk_job, gate_walk_job_run)) {
+        printf("Jobs: the gate's walk was not taken\n");
+        assert(false);
+    }
+#endif
     // The menu draws with LVGL: at 1024 words it had 142 left (ADR-010, gate 4). Its locks first: the web and the
     // console read its frame
     menu_set_view(menu_view_12864());       // the build's one view; the menu names none (ADR-006, gate 6)

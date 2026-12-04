@@ -10,12 +10,20 @@ unit's shape (api_v1.md, Calibration):
   stand-in's own, makes a powder's fail, to show it);
 - `POST /api/v1/calibration/answer` `{"answer": "next"|"full"|"keep"|"done"|"go_on"}`;
 - `POST /api/v1/calibration/pour` `{"turns"}`: the coarse tube turned at least these turns from now, never added to;
-- `POST /api/v1/calibration/save`; `POST /api/v1/calibration/stop`.
+- `POST /api/v1/calibration/save`; `POST /api/v1/calibration/stop`;
+- `GET /api/v1/calibration/view` (ADR-020, gate 3): the step as the screen shows it, its words the firmware's own
+  tables (`web_test_steps.json`, made by the PC build and checked against it by `host_test.py`), the values put in as
+  `calibration_view()` puts them; `"save"` is the result's answer.
 
 The figures are the bench's of 2026-11-25 (ADR-009's progress).
 """
 
+import json
+from pathlib import Path
+
 PATH = "/api/v1/calibration"
+# The calibration's steps as the firmware's tables give them (ADR-020, gate 3)
+STEPS = json.loads((Path(__file__).resolve().parent / "web_test_steps.json").read_text(encoding="utf-8"))["calibration"]
 ZERO_S = 1.5                    # the scale zeroed with the empty cup, as the mock plays it
 SCALE_S = 24.0                  # a scale's part (the bench's took about 2 minutes)
 POWDER_S = 30.0
@@ -30,7 +38,8 @@ SCALE_RESULT = {"settle_ms": 270.0, "lag": [{"flow_per_s": 0.19, "ms": 920.0}, {
 POWDER_RESULT = {"fine_min_speed_rps": 0.02, "coarse_min_speed_rps": 0.16, "fine_weight_per_turn": 0.787,
                  "elapsed_s": 300.0, "poured": 60.0,
                  "failure": None}
-ANSWERS = {"cup_on": "next", "fill": "full", "keep": "keep", "empty": "done", "failed": "done", "paused": "go_on"}
+ANSWERS = {"cup_on": "next", "fill": "full", "keep": "keep", "empty": "done", "failed": "done", "paused": "go_on",
+           "result": "save"}
 
 
 def error(code, message):
@@ -124,7 +133,59 @@ class CalibrationMock:
         self.job = dict(keep, step=name, since_ms=self.now_ms(), done=done)
         self.job.update(values)
 
+    def result_rows(self, job):
+        """A result's lines and its note, as calibration.c's view_result() writes them."""
+        result = job["result"]
+        rows = []
+        if job["part"] == "scale":
+            settle = result["settle_ms"]
+            rows.append(("Settle time", "Not found" if settle is None else f"{settle / 1000:.2f} s", False))
+            if result["lag"]:
+                rows.append(("Lag, slow flow", f"{result['lag'][0]['ms'] / 1000:.2f} s", False))
+                rows.append(("Lag, fast flow", f"{result['lag'][-1]['ms'] / 1000:.2f} s", False))
+            if result["margin"] is not None and result["margin"] <= 1:
+                rows.append(("Charge margins", f"{result['margin']:.3f}", False))
+        else:
+            was = result.get("was", {})
+            for tube in ("fine", "coarse"):
+                least = result[f"{tube}_min_speed_rps"]
+                rows.append(("Fine tube" if tube == "fine" else "Coarse tube", "", True))
+                rows.append(("Minimum", "Not found" if least is None else f"{least:.2f} rev/s", False))
+                rows.append(("Was", f"{was.get(f'{tube}_min_speed_rps') or 0:.2f} rev/s", False))
+                if tube == "fine":
+                    per_turn = result.get("fine_weight_per_turn")
+                    rows.append(("A turn", f"{per_turn:.3f}" if per_turn else "Not found", False))
+        rows.append(("Took", f"{result['elapsed_s'] / 60:.1f} min, {result['poured']:.0f}", False))
+        return [{"label": label, "value": value, "bold": bold} for label, value, bold in rows], result["failure"]
+
+    def view(self):
+        """GET .../view's reply: the step as the screen shows it, from the firmware's tables."""
+        self.move_on()
+        job = self.job
+        if job is None:
+            return {"running": False, "part": None, "of": None, "step": None}
+        flow = next(flow for flow in STEPS["flows"] if flow["name"] == job["part"])
+        step = next((step for step in flow["steps"] if step["name"] == job["step"]), None)
+        reply = {"running": True, "part": job["part"], "of": job.get("profile"), "step": None}
+        if step is None:
+            return reply
+        title = {"cup": "Cup", "scale": "Scale"}.get(job["part"]) or self.powder(job["profile"])[0]
+        text = {"cup_on": title if job["part"] == "powder" else "",
+                "keep": f"{job.get('capacity') or 0:.2f}", "running": job.get("line", ""),
+                "paused": job.get("line", ""), "failed": job.get("failure") or ""}.get(step["name"], "")
+        figure = {"zeroing": f"{job.get('weight', 0.0):.2f}", "fill": f"{job.get('weight', 0.0):.2f}",
+                  "running": str(job.get("progress", 0))}.get(step["name"])
+        rows, note = self.result_rows(job) if step["name"] == "result" else ([], None)
+        reply["step"] = {"name": step["name"], "kind": step["kind"], "title": step["title"] or title,
+                         "lines": [line.replace("%s", text) for line in step["lines"]], "figure": figure,
+                         "unit": "%" if step["name"] == "running" else None, "rows": rows, "note": note or None,
+                         "out": step["out"], "key": step["key"], "answer": step["answer"], "help": step["help"],
+                         "discard": STEPS["discard"] if step["kind"] == "result" else None}
+        return reply
+
     def get(self, path):
+        if path == f"{PATH}/view":
+            return 200, self.view()
         if path != PATH:
             return 404, error("not_found", "no such path on this build")
         return 200, self.reply()
@@ -180,6 +241,8 @@ class CalibrationMock:
                 self.step("empty", line="Empty the cup")
             elif job["step"] == "paused":
                 self.step("running")
+            elif job["step"] == "result":
+                return self.write(method, f"{PATH}/save", {})     # the result's answer is its save
             else:
                 self.job = None             # empty or failed: done
             return 200, self.reply()
