@@ -819,6 +819,7 @@ typedef struct {
     update_found_image_t image;
     uint32_t token;
     bool begun;                 // the image's upload into the free slot is open
+    uint32_t taken;             // the body's bytes taken: a body cut short is said so, not as a wrong hash
     bool stopped;
     activity_by_t stop_by;
     update_refusal_t refusal;
@@ -883,6 +884,7 @@ static bool update_download_piece(void *ctx, const uint8_t *data, size_t len) {
                             update_refuse("failed", "the image was not taken");
         return false;
     }
+    download->taken += (uint32_t) len;
     return true;
 }
 
@@ -929,10 +931,15 @@ static void update_download_run(activity_by_t by) {
     psa_hash_abort(&update_download.sha);
 #endif
 
-    if (update_download.stopped || !fetched || !sha_holds) {
+    bool whole = update_download.taken >= update_download.image.size;
+    if (update_download.stopped || !fetched || !whole || !sha_holds) {
         update_refusal_t refusal = update_download.refusal;
         if (update_download.stopped) {
             refusal = update_refuse(NULL, NULL);
+        }
+        else if (fetched && !whole) {
+            // The stream ended early with no length to tell it by: said as what it is
+            refusal = update_refuse("failed", "the download was cut short");
         }
         else if (fetched) {
             refusal = update_refuse("hash_mismatch", "not the image its release's manifest names");
@@ -970,7 +977,17 @@ static void update_download_run(activity_by_t by) {
     activity_lock();
     update_downloading = false;
     activity_unlock();
-    if (refused.code == NULL) {
+    activity_by_t stop_by;
+    if (refused.code == NULL && activity_take_stop(&stop_by)) {
+        // A Back or a stop after the last piece, before the install: the job ends stopped, nothing installed
+        activity_lock();
+        if (update_state == UPDATE_READY) {
+            update_end_locked(UPDATE_RESULT_STOPPED, stop_by, update_refuse(NULL, NULL));
+        }
+        activity_unlock();
+        printf("Update: stopped before the install\n");
+    }
+    else if (refused.code == NULL) {
         update_install(by);
     }
     else {

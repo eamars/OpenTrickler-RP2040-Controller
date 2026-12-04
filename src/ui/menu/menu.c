@@ -338,7 +338,9 @@ void menu_task(void *p) {
         bool goto_asked = event == MENU_REMOTE_SCREEN;
         // A hello ends at a press, and the press does nothing else: the person did not see the page under it. But
         // over a job the reset button still stops it
-        bool pressed = event != BUTTON_NO_EVENT && event != MENU_WAKE && event != MENU_REMOTE_SCREEN;
+        // The web's message to the screen is no person at the unit either
+        bool pressed = event != BUTTON_NO_EVENT && event != MENU_WAKE && event != MENU_REMOTE_SCREEN &&
+                       event != MENU_REMOTE_SAY;
         if (pressed) {
             // A person at the unit (ADR-019). The first touch of an idle unit only lights it (gate 2): its lights were
             // dimmed, the person did not see the page. No job runs while idle, so no stop is lost

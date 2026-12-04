@@ -109,12 +109,17 @@ static void dhcp_socket_free(struct udp_pcb **udp) {
     }
 }
 
-static int dhcp_socket_bind(struct udp_pcb **udp, uint16_t port) {
+// Bound to the hotspot's interface alone: bound to any, it heard the home network's DHCP broadcasts while the station
+// was up beside it, and answered them there
+static int dhcp_socket_bind(struct udp_pcb **udp, struct netif *netif, uint16_t port) {
     // TODO convert lwIP errors to errno
+    udp_bind_netif(*udp, netif);
     return udp_bind(*udp, IP_ANY_TYPE, port);
 }
 
-static int dhcp_socket_sendto(struct udp_pcb **udp, const void *buf, size_t len, uint32_t ip, uint16_t port) {
+// Sent by the hotspot's interface: a broadcast by the default route went out by the station's
+static int dhcp_socket_sendto(struct udp_pcb **udp, struct netif *netif, const void *buf, size_t len, uint32_t ip,
+                              uint16_t port) {
     if (len > 0xffff) {
         len = 0xffff;
     }
@@ -128,7 +133,7 @@ static int dhcp_socket_sendto(struct udp_pcb **udp, const void *buf, size_t len,
 
     ip_addr_t dest;
     IP4_ADDR(ip_2_ip4(&dest), ip >> 24 & 0xff, ip >> 16 & 0xff, ip >> 8 & 0xff, ip & 0xff);
-    err_t err = udp_sendto(*udp, p, &dest, port);
+    err_t err = udp_sendto_if(*udp, p, &dest, port, netif);
 
     pbuf_free(p);
 
@@ -139,8 +144,12 @@ static int dhcp_socket_sendto(struct udp_pcb **udp, const void *buf, size_t len,
     return len;
 }
 
-static uint8_t *opt_find(uint8_t *opt, uint8_t cmd) {
-    for (int i = 0; i < 308 && opt[i] != DHCP_OPT_END;) {
+// An option of the `received` bytes of options, found whole within them, or NULL
+static uint8_t *opt_find(uint8_t *opt, size_t received, uint8_t cmd) {
+    for (size_t i = 0; i + 2 <= received && opt[i] != DHCP_OPT_END;) {
+        if (i + 2 + opt[i + 1] > received) {
+            return NULL;
+        }
         if (opt[i] == cmd) {
             return &opt[i];
         }
@@ -200,9 +209,10 @@ static void dhcp_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p,
 
     uint8_t *opt = (uint8_t *)&dhcp_msg.options;
     opt += 4; // assume magic cookie: 99, 130, 83, 99
+    size_t received = len - (size_t) (opt - (uint8_t *) &dhcp_msg);    // the options' bytes that came
 
-    uint8_t *msgtype = opt_find(opt, DHCP_OPT_MSG_TYPE);
-    if (msgtype == NULL) {
+    uint8_t *msgtype = opt_find(opt, received, DHCP_OPT_MSG_TYPE);
+    if (msgtype == NULL || msgtype[1] < 1) {
         // A DHCP package without MSG_TYPE?
         goto ignore_request;
     }
@@ -240,8 +250,8 @@ static void dhcp_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p,
         }
 
         case DHCPREQUEST: {
-            uint8_t *o = opt_find(opt, DHCP_OPT_REQUESTED_IP);
-            if (o == NULL) {
+            uint8_t *o = opt_find(opt, received, DHCP_OPT_REQUESTED_IP);
+            if (o == NULL || o[1] < 4) {
                 // Should be NACK
                 goto ignore_request;
             }
@@ -294,20 +304,21 @@ static void dhcp_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p,
         }
     }
     *opt++ = DHCP_OPT_END;
-    dhcp_socket_sendto(&d->udp, &dhcp_msg, opt - (uint8_t *)&dhcp_msg, 0xffffffff, PORT_DHCP_CLIENT);
+    dhcp_socket_sendto(&d->udp, d->netif, &dhcp_msg, opt - (uint8_t *)&dhcp_msg, 0xffffffff, PORT_DHCP_CLIENT);
 
 ignore_request:
     pbuf_free(p);
 }
 
-void dhcp_server_init(dhcp_server_t *d, ip_addr_t *ip, ip_addr_t *nm) {
+void dhcp_server_init(dhcp_server_t *d, ip_addr_t *ip, ip_addr_t *nm, struct netif *netif) {
     ip_addr_copy(d->ip, *ip);
     ip_addr_copy(d->nm, *nm);
+    d->netif = netif;
     memset(d->lease, 0, sizeof(d->lease));
     if (dhcp_socket_new_dgram(&d->udp, d, dhcp_server_process) != 0) {
         return;
     }
-    dhcp_socket_bind(&d->udp, PORT_DHCP_SERVER);
+    dhcp_socket_bind(&d->udp, netif, PORT_DHCP_SERVER);
 }
 
 void dhcp_server_deinit(dhcp_server_t *d) {

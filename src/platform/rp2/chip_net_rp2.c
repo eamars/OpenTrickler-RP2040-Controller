@@ -39,6 +39,21 @@ bool chip_net_start(void) {
 }
 
 
+/*
+ * The station lwIP's default route, while its interface exists. cyw43 makes each interface it adds the default, and
+ * lwIP leaves none when the default is removed: a hotspot started after the station took the route, and stopped, left
+ * the unit with no way off its own subnet
+ */
+static void chip_net_station_default(void) {
+    if ((cyw43_state.itf_state & (1u << CYW43_ITF_STA)) == 0) {
+        return;
+    }
+    cyw43_arch_lwip_begin();
+    netif_set_default(&cyw43_state.netif[CYW43_ITF_STA]);
+    cyw43_arch_lwip_end();
+}
+
+
 void chip_net_station_up(const char *host_name) {
     if ((cyw43_state.itf_state & (1u << CYW43_ITF_STA)) != 0) {
         return;
@@ -49,6 +64,7 @@ void chip_net_station_up(const char *host_name) {
     cyw43_arch_lwip_begin();
     netif_set_hostname(&cyw43_state.netif[CYW43_ITF_STA], host_name);
     cyw43_arch_lwip_end();
+    chip_net_station_default();
 }
 
 
@@ -162,11 +178,13 @@ bool chip_net_hotspot_start(const char *name, const char *key, uint8_t channel, 
 
     // The DHCP and DNS servers are lwIP's raw API: under its lock, as lwIP's own task runs on the other core (review D3)
     cyw43_arch_lwip_begin();
-    dhcp_server_init(&chip_net_dhcp_server, &gw, &mask);
+    struct netif *hotspot = &cyw43_state.netif[CYW43_ITF_AP];
+    dhcp_server_init(&chip_net_dhcp_server, &gw, &mask, hotspot);
     // The server this file keeps. A second, declared where the hotspot started, was handed over instead, and was gone
     // when that function returned: every query then read memory that was no longer its own (ADR-012; audit W1)
-    dns_server_init(&chip_net_dns_server, &gw);
+    dns_server_init(&chip_net_dns_server, &gw, hotspot);
     cyw43_arch_lwip_end();
+    chip_net_station_default();
     return true;
 }
 
@@ -178,6 +196,7 @@ void chip_net_hotspot_stop(void) {
     dns_server_deinit(&chip_net_dns_server);
     cyw43_arch_lwip_end();
     cyw43_arch_disable_ap_mode();
+    chip_net_station_default();
 }
 
 

@@ -649,8 +649,9 @@ update_poll_ask_t update_poll_ask(void) {
     if (!update_poll_on_station()) {
         return UPDATE_POLL_NO_NETWORK;
     }
-    // The update's job fetches its image with the same client
-    if (activity_get() == ACTIVITY_UPDATE) {
+    // The update's job fetches its image with the same client: running, or asked and about to begin
+    activity_t asked;
+    if (activity_get() == ACTIVITY_UPDATE || (activity_start_pending(&asked) && asked == ACTIVITY_UPDATE)) {
         return UPDATE_POLL_BUSY;
     }
     xSemaphoreTake(update_poll_mutex, portMAX_DELAY);
@@ -862,7 +863,7 @@ static const update_fetcher_t update_poll_fetcher = {
 bool update_poll_init(void) {
     update_set_fetcher(&update_poll_fetcher);
     update_poll_mutex = xSemaphoreCreateMutex();
-    bool is_ok = update_poll_mutex != NULL && https_client_init();
+    bool is_ok = update_poll_mutex != NULL;
     // Whatever is found, the struct holds settings to run on (ADR-017, gate 1): GitHub's source when none was read
     load_config(EEPROM_UPDATE_CONFIG_BASE_ADDR, &update_config, &default_update_config, sizeof(eeprom_update_config_t));
     // A string read back is ended, whatever the slot held

@@ -447,6 +447,12 @@ calibration_outcome_t calibration_speeds_part(const calibration_bench_t *bench, 
     part_poured = 0.0f;
     char line[40];
     const char *named = tube == CALIBRATION_FINE ? "Fine tube" : "Coarse tube";
+    // A motor's least speed of 0 (its setting allows it) has no ladder to climb: said so, not met as "no powder"
+    // through a run of a time divided by 0
+    if (!(least_rps > 0.0f)) {
+        snprintf(record->failure, CALIBRATION_FAILURE_LEN, "%s: least speed 0", named);
+        return CALIBRATION_DONE;
+    }
     float watch_s = calibration_watch_after_stop(scale);
     float prime_rps = sqrtf(least_rps * most_rps);
     snprintf(line, sizeof(line), "%s %.2f rev/s", named, (double) prime_rps);

@@ -83,14 +83,26 @@ async function importPowder(id) {
     let data;
     try {
         const parsed = JSON.parse(await file.text());
-        data = parsed.powder_profile || parsed;
+        // A v1 page's powder file ({config: {"/rest/profile_config?pf=N": {p2: ...}}}) read by its old codes, as a
+        // v1 backup is (unit.js)
+        const old = parsed.config ? Object.entries(oldBackupToV1(parsed.config).resources)
+            .find(([path]) => path.startsWith("/api/v1/powder_profiles/")) : null;
+        data = old ? old[1] : (parsed.powder_profile || parsed);
     } catch (error) {
         say("Not imported: the file is not a powder's file");
         return;
     }
     const resource = await resourceOf(`/api/v1/powder_profiles/${id}`);
+    if (resource === null) {
+        say("Not imported: the unit's description of a powder was not read");
+        return;
+    }
     const names = resource.fields.filter((f) => f.access === "read_write").map((f) => f.name);
-    const body = Object.fromEntries(Object.entries(data).filter(([name]) => names.includes(name)));
+    const body = Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
+    if (Object.keys(body).length === 0) {
+        say("Not imported: the file is not a powder's file");
+        return;
+    }
     const reply = await api("PATCH", `/api/v1/powder_profiles/${id}`, body);
     if (!reply.ok) {
         refusal(reply, "Not imported");

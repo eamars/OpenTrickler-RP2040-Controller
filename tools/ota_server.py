@@ -22,6 +22,9 @@ certificate chain of its own. GitHub's own host has an ECDSA chain (a P-256 leaf
 its asset host (release-assets.githubusercontent.com) an RSA one (2048-bit leaf and intermediate under a 4096-bit
 root), both read 2026-11-17. The test chains here are of the same kinds, so a unit meets the same handshakes.
 
+--long-redirect pads each redirect's address with a query to about 1,500 characters, which the asset host ignores:
+GitHub's signed asset addresses are near 1,000 and grow, and a unit must follow one whole (the review of 2026-12-04, N1).
+
 Ports: 8080 (HTTP) and 8443 (HTTPS) for the main host, 8081 and 8444 for the asset host. Plain HTTP redirects to
 plain HTTP, HTTPS to HTTPS. Every request is printed with its status and the bytes sent.
 
@@ -60,7 +63,10 @@ CONNECTION_TIMEOUT_S = 300
 RELEASE_PATH = re.compile(r"^/[^/]+/[^/]+/releases/(?:latest/download|download/(?P<tag>[^/]+))/(?P<file>[^/?]+)$")
 RELEASES_LIST_PATH = re.compile(r"^/api/v3/repos/[^/]+/[^/]+/releases(?:\?(?P<query>.*))?$")
 PRERELEASE_MARK = "prerelease"
-ASSET_PATH = re.compile(r"^/assets/(?P<tag>[^/]+)/(?P<file>[^/?]+)$")
+ASSET_PATH = re.compile(r"^/assets/(?P<tag>[^/]+)/(?P<file>[^/?]+)(?:\?.*)?$")
+# --long-redirect: each redirect's address padded by a query to about this many characters, which the asset host
+# ignores. GitHub's signed asset address was 964 characters on 2026-12-04, and grows with the file's name
+LONG_REDIRECT_CHARS = 1500
 
 # Each chain: the root's key and digest, the intermediate's key and the digest the root signs it with, the leaf's
 # key and the digest the intermediate signs it with. A key is an EC curve's name or an RSA key's bits
@@ -167,13 +173,14 @@ def github_release(tag: str, prerelease: bool, files: list) -> dict:
     }
 
 
-def make_handler(releases: Releases, role: str, asset_base: str):
+def make_handler(releases: Releases, role: str, asset_base: str, long_redirect: bool = False):
     """Make the request handler for one host.
 
     Args:
         releases: the releases served.
         role: "main" (GitHub's own host: redirects a download) or "asset" (the asset host: serves the file).
         asset_base: the asset host's address the main host redirects to, as scheme://host:port.
+        long_redirect: each redirect's address padded with a query to about LONG_REDIRECT_CHARS characters.
 
     Returns:
         A BaseHTTPRequestHandler class.
@@ -268,7 +275,10 @@ def make_handler(releases: Releases, role: str, asset_base: str):
                 self.send_status(404)
                 return
             if role == "main":
-                self.send_status(302, f"{asset_base}/assets/{tag}/{path.name}")
+                location = f"{asset_base}/assets/{tag}/{path.name}"
+                if long_redirect:
+                    location += "?pad=" + "x" * max(0, LONG_REDIRECT_CHARS - len(location) - len("?pad="))
+                self.send_status(302, location)
                 return
             body = path.read_bytes()
             self.send_response(200)
@@ -426,6 +436,9 @@ def main() -> int:
     parser.add_argument("--asset-https-port", type=int, default=8444)
     parser.add_argument("--no-announce", action="store_true",
                         help=f"do not announce {BENCH_NAME} by mDNS: units then ask their stored source")
+    parser.add_argument("--long-redirect", action="store_true",
+                        help=f"pad each redirect's address with a query to about {LONG_REDIRECT_CHARS} characters, "
+                             "longer than GitHub's, which the asset host ignores")
     args = parser.parse_args()
 
     if args.make_certs:
@@ -451,9 +464,10 @@ def main() -> int:
     releases = Releases(args.root, args.latest)
     serve(args.asset_http_port, make_handler(releases, "asset", ""), None)
     serve(args.asset_https_port, make_handler(releases, "asset", ""), tls_context(args.cert_dir, "rsa"))
-    serve(args.http_port, make_handler(releases, "main", f"http://{advertise}:{args.asset_http_port}"), None)
-    serve(args.https_port, make_handler(releases, "main", f"https://{advertise}:{args.asset_https_port}"),
-          tls_context(args.cert_dir, "ecc"))
+    serve(args.http_port, make_handler(releases, "main", f"http://{advertise}:{args.asset_http_port}",
+                                       args.long_redirect), None)
+    serve(args.https_port, make_handler(releases, "main", f"https://{advertise}:{args.asset_https_port}",
+                                        args.long_redirect), tls_context(args.cert_dir, "ecc"))
     print(f"serving {args.root} ({', '.join(releases.tags()) or 'no releases yet'}) as {advertise}: "
           f"http {args.http_port}, https {args.https_port}; assets http {args.asset_http_port}, "
           f"https {args.asset_https_port}", flush=True)

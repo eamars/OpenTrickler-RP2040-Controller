@@ -29,6 +29,7 @@
 #define CALIBRATION_STEADY_READINGS 5   // readings that are steady: within two steps of their median
 #define CALIBRATION_STEADY_GR 0.04f
 #define CALIBRATION_LIFTED_GR 2.0f      // the cup lifted: the reading this far below zero, and steady
+#define CALIBRATION_CUP_LEAST 2.0f      // a cup filled to less than this is nothing poured, as a lift the other way
 #define CALIBRATION_LOST_INTERVALS 10u  // a run with no reading for this many of the scale's intervals, and
 #define CALIBRATION_LOST_MIN_MS 1000u   // never under this, has lost the scale (the charge's rule, ADR-013)
 #define CALIBRATION_FILL_RPS 2.0f       // the coarse tube's speed while it pours the fill
@@ -434,6 +435,11 @@ static void run_cup(void) {
     if (!wait_steady(NULL, 0, &weight)) {
         return;
     }
+    // "It's full" with next to nothing poured is no capacity: kept, every later run would pause for an empty cup
+    if (weight < CALIBRATION_CUP_LEAST) {
+        fail("Cup: nothing poured");
+        return;
+    }
     activity_lock();
     status.capacity = weight;
     activity_unlock();
@@ -634,9 +640,17 @@ calibration_start_result_t calibration_request_start(calibration_part_t part, in
     if (!eeprom_reachable()) {
         return CALIBRATION_START_NO_STORAGE;
     }
-    asked_part = part;
-    asked_profile = profile_get(profile >= 0 ? (uint16_t) profile : 0xFFFFu) != NULL ? profile : -1;
-    if (!activity_request_start(ACTIVITY_CALIBRATION, by)) {
+    // The part and powder set with the request, under the lock the menu takes a start under: a start that lost to
+    // another's never writes over what the one taken asked
+    int asked = profile_get(profile >= 0 ? (uint16_t) profile : 0xFFFFu) != NULL ? profile : -1;
+    activity_lock();
+    bool taken = activity_request_start(ACTIVITY_CALIBRATION, by);
+    if (taken) {
+        asked_part = part;
+        asked_profile = asked;
+    }
+    activity_unlock();
+    if (!taken) {
         return CALIBRATION_START_BUSY;
     }
     activity_wake_screen();

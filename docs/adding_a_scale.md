@@ -60,7 +60,6 @@ A make is one C file in `src/drivers/scale_protocols/`. It holds no task and no 
 | `length` | The frame's exact length in bytes, line ending included. A line of any other length is refused, never read. `0` takes a line of any length up to 32 bytes |
 | `header` | For `SCALE_FRAME_AT_HEADER`: the byte every frame starts with |
 | `parse` | Your parser: the frame's bytes in, the weight out, or `NAN` for a frame that holds no weight |
-| `unit_at`, `unit_len` | Where the weight's unit sits in the frame, if it carries one; `0` for none |
 | `zero` | The command that zeroes the scale, line ending included; `NULL` if there is none |
 | `request`, `request_ms` | For a scale that must be asked: the request, sent every `request_ms`. `NULL` for a scale that streams |
 
@@ -78,8 +77,7 @@ A scale that answers its commands (a request, a zero) sends those answers on the
 2. **Its file.** Add the `.c` file to `SRCS` in `src/drivers/scale_protocols/CMakeLists.txt`, and its `extern const scale_make_t ...;` line to `scale_make.h`.
 3. **Register it.** In [`src/app/app/app.c`](../src/app/app/app.c), next to the others: `scale_register_make(SCALE_DRIVER_<NAME>, &<name>_scale_make);`.
 4. **Name it.** In [`scale.c`](../src/services/scale/scale.c), add a row to `scale_driver_choices` (the name the API uses, in lower case, and the label people see) and a case to `get_scale_driver_string`. The screen's menu, the web page and the API's schema all take the new make from that table; nothing else names it.
-5. **Its unit, if its frames carry one.** Today the unit is reported only for the A&D: `scale_get_unit` in `scale.c` checks for that make. A new make that fills `unit_at` and `unit_len` needs that check changed to ask whether the running make carries a unit.
-6. **Serial settings the unit does not offer yet** (another baud rate, 7E1): append a value to `scale_baudrate_t` or `scale_uart_format_t` (never insert: these are stored too), its case in `get_scale_baudrate` or `set_scale_uart_format`, and its row in `scale_baud_choices` or `scale_format_choices`. The serial port itself already takes even and odd parity.
+5. **Serial settings the unit does not offer yet** (another baud rate, 7E1): append a value to `scale_baudrate_t` or `scale_uart_format_t` (never insert: these are stored too), its case in `get_scale_baudrate` or `set_scale_uart_format`, and its row in `scale_baud_choices` or `scale_format_choices`. The serial port itself already takes even and odd parity.
 
 ## 6. Test it on a PC
 

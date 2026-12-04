@@ -41,6 +41,7 @@
 #include "http_server.h"
 #include "update.h"
 #include "update_poll.h"
+#include "https_client.h"
 #include "jobs.h"
 
 
@@ -94,6 +95,11 @@ int main()
 
     // Configure other functions from mini 12864 display
     mini_12864_module_init();
+
+    // The fetch's allocator, before the Wi-Fi starts: on ESP-IDF it is mbedTLS's for the Wi-Fi's own blocks too
+    if (!https_client_init()) {
+        printf("Update: no room for the fetch's lock\n");
+    }
 
     // Initialize wireless settings; what follows the network handed to it first
     wireless_set_listener(&app_wireless_listener);

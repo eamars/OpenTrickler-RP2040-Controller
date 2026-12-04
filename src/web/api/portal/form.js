@@ -57,11 +57,19 @@ function control(id, field, value, write) {
             }
             return group;
         }
-        const select = element("select", {id}, ...choices.map((choice) => {
+        const options = choices.map((choice) => {
             const option = new Option(choice.label, String(choice.value));
             option.selected = choice.value === value;
             return option;
-        }));
+        });
+        // A value none of the choices has (a make no make has: null) is said so, never shown as the first choice,
+        // which could then not be chosen
+        if (!choices.some((choice) => choice.value === value)) {
+            const unknown = new Option("Unknown", "", true, true);
+            unknown.disabled = true;
+            options.unshift(unknown);
+        }
+        const select = element("select", {id}, ...options);
         select.onchange = () => {
             const chosen = choices.find((choice) => String(choice.value) === select.value);
             write(chosen.value);
@@ -78,8 +86,11 @@ function control(id, field, value, write) {
         const input = element("input", {type: "text", id, value: shown, inputmode: field.type === "integer" ? "numeric" : "decimal",
                                         placeholder: field.nullable ? "Not set" : ""});
         input.onchange = () => {
-            const text = input.value.trim();
-            write(text === "" && field.nullable ? null : Number(text));
+            // A comma is a decimal point (a phone's keyboard in many regions). What is still no number goes as NaN,
+            // which the field's row refuses: as null it would have cleared a setting that may be not set
+            const text = input.value.trim().replace(",", ".");
+            const number = text === "" ? NaN : Number(text);
+            write(text === "" && field.nullable ? null : number);
         };
         const unit = field.short_unit || unitOf(field);
         return element("div", {class: "number"}, input, unit ? element("span", {class: "unit-of"}, unit) : null);
@@ -130,6 +141,12 @@ function fieldRow(path, field, value, written) {
     let row = null;
     const error = element("p", {class: "field-error", hidden: true});
     const write = async (to) => {
+        if (typeof to === "number" && !Number.isFinite(to)) {
+            error.textContent = "Not a number: nothing was sent.";
+            error.hidden = false;
+            row.replaceWith(redraw(value));
+            return;
+        }
         const reply = await api("PATCH", path, {[field.name]: to});
         if (!reply.ok) {
             error.textContent = refusalText(reply);

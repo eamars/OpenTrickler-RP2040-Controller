@@ -85,6 +85,12 @@ static uint8_t asked_part = PART_WALK;
 static activity_by_t started_by = ACTIVITY_BY_BUTTON;
 static volatile answer_t answer_given = ANSWER_NONE;
 static volatile activity_by_t answer_by = ACTIVITY_BY_BUTTON;
+// Each step shown counted, and the one whose store (a Save, a Swap) was taken: one store a step, however many answers
+// come before the job moves on (two clients, a double tap). While one is storing, a stop waits: the store's answer is
+// taken first, so a walk stored is never also put back
+static uint32_t step_count = 0;
+static uint32_t stored_at_step = 0;
+static bool storing = false;
 
 // What the walk found at its start, put back exactly by any way out but Save
 // The gate's record is some 32 bytes; its room is the record's, not every resource's most (SETTINGS_STRUCT_MAX):
@@ -116,27 +122,32 @@ static void set_step(uint8_t in_part, uint8_t to) {
     activity_lock();
     part = in_part;
     step = to;
+    step_count += 1;
     answer_given = ANSWER_NONE;
     activity_unlock();
     activity_wake_screen();
 }
 
 
-// A stop asked: the job ends. True when it is to end
+// A stop asked: the job ends. True when it is to end. Not taken while an answer stores (the lock is recursive)
 static bool walk_should_end(void) {
     activity_by_t by;
-    if (!ending && activity_take_stop(&by)) {
+    activity_lock();
+    if (!ending && !storing && activity_take_stop(&by)) {
         end_by = by;
         end_reason = EVENT_REASON_STOPPED;
         ending = true;
     }
-    return ending;
+    bool ends = ending;
+    activity_unlock();
+    return ends;
 }
 
 
-// The answer taken, or ANSWER_NONE when the job is to end
+// The answer taken, or ANSWER_NONE when the job is to end. An answer given is taken before a stop: a Save stored by
+// its answer is a walk kept, never one put back as discarded
 static answer_t wait_answer(void) {
-    while (!walk_should_end()) {
+    while (true) {
         activity_lock();
         answer_t given = answer_given;
         answer_given = ANSWER_NONE;
@@ -144,9 +155,11 @@ static answer_t wait_answer(void) {
         if (given != ANSWER_NONE) {
             return given;
         }
+        if (walk_should_end()) {
+            return ANSWER_NONE;
+        }
         jobs_wait(WALK_POLL_MS);
     }
-    return ANSWER_NONE;
 }
 
 
@@ -337,14 +350,15 @@ uint8_t gate_walk_job_run(void) {
     running = true;
     part = asked_part;
     step = asked_part == PART_CHECK ? CHECK_BY_HAND : STEP_BY_HAND;
+    step_count += 1;
     trying = 0;
     answer_given = ANSWER_NONE;
+    ending = false;
     activity_unlock();
     activity_job_begin(ACTIVITY_GATE_WALK);
     started_by = activity_job_by();
     end_by = ACTIVITY_BY_UNIT;
     end_reason = EVENT_REASON_FINISHED;
-    ending = false;
     walk_log(EVENT_STARTED, started_by, EVENT_REASON_NONE);
     // The servos let go: the person sets the gate half open by hand
     gate_let_go();
@@ -398,12 +412,17 @@ gate_walk_start_result_t gate_walk_request_start(const char *part_name, activity
     if (!eeprom_reachable()) {
         return GATE_WALK_START_NO_STORAGE;
     }
-    asked_part = part_name != NULL && strcmp(part_name, gate_walk_job.flows[PART_CHECK]->name) == 0 ? PART_CHECK :
-                                                                                                    PART_WALK;
-    if (!activity_request_start(ACTIVITY_GATE_WALK, by)) {
-        return GATE_WALK_START_BUSY;
+    // The part set with the request, under the lock the menu takes a start under: a start that lost to another's
+    // never writes over the part of the one taken
+    uint8_t asked = part_name != NULL && strcmp(part_name, gate_walk_job.flows[PART_CHECK]->name) == 0 ? PART_CHECK :
+                                                                                                       PART_WALK;
+    activity_lock();
+    bool taken = activity_request_start(ACTIVITY_GATE_WALK, by);
+    if (taken) {
+        asked_part = asked;
     }
-    return GATE_WALK_START_OK;
+    activity_unlock();
+    return taken ? GATE_WALK_START_OK : GATE_WALK_START_BUSY;
 }
 
 
@@ -455,21 +474,45 @@ job_answer_result_t gate_walk_job_answer(const char *word, activity_by_t by, cha
     if (answer == ANSWER_NONE) {
         return JOB_ANSWER_NOT_NOW;
     }
-    // A store, here so its refusal is the answer's: the walk's Save, the check's Swap
+    // A store, here so its refusal is the answer's: the walk's Save, the check's Swap. Claimed under the lock first: a
+    // second answer at the same step before the job takes the first stores nothing (a swap swapped back), and none is
+    // claimed once the job ends
+    bool stores = answer == ANSWER_SAVE || answer == ANSWER_SWAP;
+    uint32_t at_step = 0;
+    if (stores) {
+        activity_lock();
+        bool claimed = running && !ending && part == in_part && step == now && !storing &&
+                       stored_at_step != step_count;
+        if (claimed) {
+            storing = true;
+            at_step = step_count;
+        }
+        activity_unlock();
+        if (!claimed) {
+            return JOB_ANSWER_NOT_NOW;
+        }
+    }
     const char *refused = answer == ANSWER_SAVE ? settings_store_by(WALK_SETTINGS, by) :
                           (answer == ANSWER_SWAP ? swap_ends(by) : NULL);
-    if (refused != NULL) {
-        snprintf(why, room, "%s", refused);
-        return JOB_ANSWER_REFUSED;
-    }
-    job_answer_result_t result = JOB_ANSWER_NOT_NOW;
+    // The store's end and its answer in one section: a stop waits for both, and the job takes the answer first
+    job_answer_result_t result = refused != NULL ? JOB_ANSWER_REFUSED : JOB_ANSWER_NOT_NOW;
     activity_lock();
-    if (running && part == in_part && step == now) {
+    if (stores) {
+        storing = false;
+        if (refused == NULL) {
+            stored_at_step = at_step;
+        }
+    }
+    if (refused == NULL && running && part == in_part && step == now && (!stores || step_count == at_step)) {
         answer_given = answer;
         answer_by = by;
         result = JOB_ANSWER_OK;
     }
     activity_unlock();
+    if (refused != NULL) {
+        snprintf(why, room, "%s", refused);
+        return result;
+    }
     if (result == JOB_ANSWER_OK) {
         jobs_wake();
     }

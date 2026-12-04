@@ -38,7 +38,8 @@
 #include "https_ca.h"
 #include "version.h"
 
-#define HTTPS_URL_MAX 1024          // a redirect to GitHub's asset host carries a long signed query
+#define HTTPS_URL_MAX 2048          // a redirect to GitHub's asset host carries a long signed query (964 in 2026-12)
+#define HTTPS_LINE_MAX (HTTPS_URL_MAX + 160)    // the request, then each header line: a Location and its address
 #define HTTPS_HOST_MAX 128
 #define HTTPS_TIMEOUT_S 15          // a read that waits longer than this fails
 #define HTTPS_ALLOC_HEADER 8        // each mbedTLS block carries its size ahead of it, so what it holds is counted
@@ -58,8 +59,13 @@ typedef struct {
 
 // One fetch at a time, under the lock: these are its
 static SemaphoreHandle_t https_lock = NULL;
-// The hop's address, then the next's from its redirect: nothing reads the one once its request is sent
-static char https_url[HTTPS_URL_MAX];
+/*
+ * The hop's address, then the next's from its redirect. From the FreeRTOS heap at its own length, counted as
+ * mbedTLS's blocks are, and given back as soon as the hop's request is made from it, before its handshake: a redirect
+ * to GitHub's asset host is some 1,000 characters and may be twice that, and the Pico W has neither the RAM at link
+ * time for the longest nor the heap to hold it beside a handshake
+ */
+static char *https_url = NULL;
 static mbedtls_ssl_context https_ssl;
 static mbedtls_ssl_config https_config;
 static mbedtls_x509_crt https_ca;
@@ -70,7 +76,8 @@ static mbedtls_ctr_drbg_context https_drbg;
 static uint8_t https_rx[512];
 static size_t https_rx_len;
 static size_t https_rx_pos;
-static char https_line[HTTPS_URL_MAX + 160];    // the request, then each header line as it is read
+static char https_line[HTTPS_LINE_MAX];         // the request, then each header line as it is read
+static bool https_line_cut;                     // the last line read was longer than the buffer, and cut
 static https_report_t https_report;
 static size_t https_in_use;                     // what mbedTLS holds now
 
@@ -293,9 +300,11 @@ static int https_fill(https_conn_t *conn) {
 }
 
 
-// One line, its CR LF dropped; a line longer than the buffer is cut. False when the stream ends first
+// One line, its CR LF dropped; a line longer than the buffer is cut, and https_line_cut says so. False when the
+// stream ends first
 static bool https_read_line(https_conn_t *conn, char *line, size_t size) {
     size_t len = 0;
+    https_line_cut = false;
     while (true) {
         if (https_fill(conn) <= 0) {
             return false;
@@ -306,6 +315,9 @@ static bool https_read_line(https_conn_t *conn, char *line, size_t size) {
         }
         if (c != '\r' && len + 1 < size) {
             line[len++] = c;
+        }
+        else if (c != '\r') {
+            https_line_cut = true;
         }
     }
     line[len] = '\0';
@@ -356,7 +368,7 @@ static bool https_read_body(https_conn_t *conn, long length, bool chunked, const
     }
     while (true) {
         // A chunk's size in hex, then its bytes and a CR LF; a size of 0 ends the body, then its trailers
-        if (!https_read_line(conn, https_line, sizeof(https_line))) {
+        if (!https_read_line(conn, https_line, HTTPS_LINE_MAX)) {
             https_fail("the body was cut short", 0);
             return false;
         }
@@ -367,11 +379,11 @@ static bool https_read_body(https_conn_t *conn, long length, bool chunked, const
             return false;
         }
         if (size == 0) {
-            while (https_read_line(conn, https_line, sizeof(https_line)) && https_line[0] != '\0') {
+            while (https_read_line(conn, https_line, HTTPS_LINE_MAX) && https_line[0] != '\0') {
             }
             return true;
         }
-        if (!https_take(conn, size, sink) || !https_read_line(conn, https_line, sizeof(https_line))) {
+        if (!https_take(conn, size, sink) || !https_read_line(conn, https_line, HTTPS_LINE_MAX)) {
             return false;
         }
     }
@@ -383,12 +395,23 @@ static bool https_read_body(https_conn_t *conn, long length, bool chunked, const
  * one's, which is not read once the request is sent. False on a failure, its reason in the report
  */
 static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
-    char *next = https_url;
     https_url_t url;
     if (!https_parse_url(https_url, &url)) {
         https_fail("not an http or https URL", 0);
         return false;
     }
+    // The port is named in Host only when it is not the scheme's own. GitHub's API asks for a User-Agent
+    bool own_port = strcmp(url.port, url.tls ? "443" : "80") == 0;
+    int request_len = snprintf(https_line, HTTPS_LINE_MAX, "GET %s HTTP/1.1\r\nHost: %s%s%s\r\n"
+                               "User-Agent: OpenTrickler/%s\r\nAccept: */*\r\nConnection: close\r\n\r\n", url.path,
+                               url.host, own_port ? "" : ":", own_port ? "" : url.port, version_string);
+    if (request_len < 0 || request_len >= HTTPS_LINE_MAX) {
+        https_fail("the request is too long", 0);
+        return false;
+    }
+    // The address is not read again: given back before the handshake, which is the fetch's most memory
+    https_free(https_url);
+    https_url = NULL;
     https_conn_t conn = {.fd = https_connect(&url), .tls = url.tls};
     if (conn.fd < 0) {
         return false;
@@ -399,11 +422,6 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
         return false;
     }
 
-    // The port is named in Host only when it is not the scheme's own. GitHub's API asks for a User-Agent
-    bool own_port = strcmp(url.port, url.tls ? "443" : "80") == 0;
-    snprintf(https_line, sizeof(https_line), "GET %s HTTP/1.1\r\nHost: %s%s%s\r\nUser-Agent: OpenTrickler/%s\r\n"
-             "Accept: */*\r\nConnection: close\r\n\r\n", url.path, url.host, own_port ? "" : ":",
-             own_port ? "" : url.port, version_string);
     if (https_write(&conn, https_line) != 0) {
         https_fail("the request was not sent", 0);
         https_close(&conn);
@@ -414,7 +432,7 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
     https_rx_pos = 0;
     // The status after the version ("HTTP/1.1 302 Found"). Not sscanf: newlib's brings 30 KB of wide-character tables
     const char *status = NULL;
-    if (!https_read_line(&conn, https_line, sizeof(https_line)) || strncmp(https_line, "HTTP/", 5) != 0 ||
+    if (!https_read_line(&conn, https_line, HTTPS_LINE_MAX) || strncmp(https_line, "HTTP/", 5) != 0 ||
         (status = strchr(https_line, ' ')) == NULL || (https_report.status = (int) strtol(status, NULL, 10)) <= 0) {
         https_fail("no status line", 0);
         https_close(&conn);
@@ -423,8 +441,15 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
     long length = -1;
     bool chunked = false;
     *redirected = false;
-    while (https_read_line(&conn, https_line, sizeof(https_line)) && https_line[0] != '\0') {
-        if (strncasecmp(https_line, "content-length:", 15) == 0) {
+    bool too_long = false;
+    bool no_room = false;
+    while (!too_long && !no_room && https_read_line(&conn, https_line, HTTPS_LINE_MAX) && https_line[0] != '\0') {
+        if (https_line_cut && strncasecmp(https_line, "location:", 9) == 0) {
+            // A redirect cut short is a signed address the host refuses: said as what it is. Another header's line
+            // cut is not read (a page's long policy headers)
+            too_long = true;
+        }
+        else if (strncasecmp(https_line, "content-length:", 15) == 0) {
             length = strtol(https_line + 15, NULL, 10);
         }
         else if (strncasecmp(https_line, "transfer-encoding:", 18) == 0 && strstr(https_line + 18, "chunked") != NULL) {
@@ -435,15 +460,30 @@ static bool https_hop(int hop, bool *redirected, const https_sink_t *sink) {
             while (*value == ' ') {
                 value += 1;
             }
-            if (value[0] == '/') {
-                // A path on the same host
-                snprintf(next, HTTPS_URL_MAX, "%s://%s:%s%s", url.tls ? "https" : "http", url.host, url.port, value);
+            // A path on the same host, or a whole address: measured, then taken at its length in place of this hop's
+            bool same_host = value[0] == '/';
+            const char *scheme = url.tls ? "https" : "http";
+            int next_len = same_host ? snprintf(NULL, 0, "%s://%s:%s%s", scheme, url.host, url.port, value) :
+                                       (int) strlen(value);
+            too_long = next_len < 0 || next_len >= HTTPS_URL_MAX;
+            char *next = too_long ? NULL : https_calloc(1, (size_t) next_len + 1);
+            no_room = !too_long && next == NULL;
+            if (next != NULL) {
+                if (same_host) {
+                    snprintf(next, (size_t) next_len + 1, "%s://%s:%s%s", scheme, url.host, url.port, value);
+                }
+                else {
+                    memcpy(next, value, (size_t) next_len);
+                }
+                https_url = next;           // this hop's was given back once its request was made
+                *redirected = true;
             }
-            else {
-                snprintf(next, HTTPS_URL_MAX, "%s", value);
-            }
-            *redirected = true;
         }
+    }
+    if (too_long || no_room) {
+        https_fail(too_long ? "the redirect's address is too long" : "no room in memory for the redirect", 0);
+        https_close(&conn);
+        return false;
     }
 
     bool ok = true;
@@ -522,8 +562,12 @@ bool https_get(const char *url, const https_sink_t *sink) {
     if (!ok) {
         https_fail("the URL is too long", 0);
     }
+    else if ((https_url = https_calloc(1, strlen(url) + 1)) == NULL) {
+        https_fail("no room in memory for the address", 0);
+        ok = false;
+    }
     else {
-        snprintf(https_url, sizeof(https_url), "%s", url);
+        memcpy(https_url, url, strlen(url));
         ok = https_setup();
     }
     int hop = 0;
@@ -540,6 +584,8 @@ bool https_get(const char *url, const https_sink_t *sink) {
         }
     }
     https_teardown();
+    https_free(https_url);
+    https_url = NULL;
 
     https_report.hops = (uint8_t) hop;
     https_report.total_ms = (uint32_t) ((chip_time_us() - started) / 1000);

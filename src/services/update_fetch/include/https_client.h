@@ -31,7 +31,7 @@ typedef struct {
     uint8_t hops;
     uint32_t handshake_ms[HTTPS_MAX_HOPS];  // each hop's TLS handshake; 0 over plain HTTP
     uint32_t total_ms;
-    uint32_t mbedtls_peak;                  // the most mbedTLS held at once, in bytes
+    uint32_t mbedtls_peak;                  // the most mbedTLS, with the fetch's address, held at once
     uint32_t heap_free_before;              // the FreeRTOS heap free when it began
     uint32_t heap_min_after;                // the heap's low mark after it, over the unit's whole run
     uint32_t heap_low;                      // the heap's least free while it ran, read at each of mbedTLS's blocks
@@ -44,7 +44,10 @@ typedef struct {
 extern "C" {
 #endif
 
-// Once at start-up, before any fetch
+/*
+ * Once at start-up, before anything starts the Wi-Fi: its allocator is mbedTLS's for every user of it, which on
+ * ESP-IDF includes the Wi-Fi's own, and a block taken before it must not be freed through it
+ */
 bool https_client_init(void);
 
 /*

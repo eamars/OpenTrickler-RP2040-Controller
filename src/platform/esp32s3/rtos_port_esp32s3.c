@@ -4,6 +4,9 @@
  */
 #include "rtos_port.h"
 
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+
 /*
  * Each task's stack is the Pico's size times this. The same code takes more stack on the S3 than on the RP chips
  * (Xtensa's register windows, our code at -O0): with the Pico's sizes the motors' task had 288 bytes of 1,024 left
@@ -54,6 +57,31 @@ UBaseType_t rtos_critical_enter_from_isr(void) {
 void rtos_critical_exit_from_isr(UBaseType_t saved) {
     (void) saved;
     taskEXIT_CRITICAL_ISR(&rtos_lock);
+}
+
+
+/*
+ * The heap's failed allocations (rtos_port.h): ESP-IDF's heap calls this for each allocation that finds no room in
+ * any place it may take from, before it returns NULL; pvPortMalloc is its heap_caps_malloc. Put in before app_main,
+ * by a constructor, so the count is from the start
+ */
+static volatile uint32_t heap_failed_count = 0;
+
+static IRAM_ATTR void rtos_heap_failed_hook(size_t size, uint32_t caps, const char *function_name) {
+    (void) size;
+    (void) caps;
+    (void) function_name;
+    heap_failed_count += 1;
+}
+
+
+__attribute__((constructor)) static void rtos_heap_watch(void) {
+    heap_caps_register_failed_alloc_callback(rtos_heap_failed_hook);
+}
+
+
+uint32_t rtos_heap_failed(void) {
+    return heap_failed_count;
 }
 
 

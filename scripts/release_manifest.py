@@ -8,6 +8,16 @@ pico_w_b, esp32s3_pico). Beside them, under the same names in every release so t
 GitHub's releases/latest/download/ always leads to the latest's: manifest.json and SHA256SUMS. The offer (ADR-008,
 ADR-010) and, until then, rc_run.py update read the manifest; a unit finds its image by `takes`, not by a file's name.
 The release page's text is written by hand (docs/releases/).
+
+The manifest's format is version 1 (MANIFEST_VERSION), and version 1 is frozen: a unit reads only the version it knows
+(update_poll.c), and every unit from the v2.0 beta on knows 1 alone, with no way to learn another but USB. So fields are
+only ever added to it, never renamed, removed or given a new meaning; a format a unit of today could not read is a new
+file beside manifest.json, under a name of its own, and manifest.json is still written for the units in the field.
+Its sizes as the unit reads them (update_poll.c): an image's address up to 191 characters, a board's key up to 15,
+three redirects from an address to its file.
+
+The folder is emptied of an earlier release's files first (each named with the prefix, manifest.json, SHA256SUMS), so
+a PC's release holds this version's alone, as CI's does.
 """
 import argparse
 import hashlib
@@ -126,6 +136,10 @@ def main():
                         help="board=its full install (full_install.uf2, an ESP32's full_install.bin)")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    for earlier in args.out_dir.iterdir():
+        if earlier.is_file() and (earlier.name.startswith(f"{FILE_PREFIX}-") or
+                                  earlier.name in ("manifest.json", "SHA256SUMS")):
+            earlier.unlink()
     prefix = f"{FILE_PREFIX}-{args.version}-"
     images = {}
     for name, path in args.image:

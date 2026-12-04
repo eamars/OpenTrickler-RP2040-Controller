@@ -791,8 +791,10 @@ void charge_mode_wait_for_complete() {
         if (coarse_moved && !controller->coarse_moves) {
             coarse_moved = false;
             coarse_stop_tick = xTaskGetTickCount();
-            if (gate_enabled()) {
-                gate_set_ratio(charge_mode_config.eeprom_charge_mode_data.coarse_stop_gate_ratio, false);
+            // Not moved when the ratio is not set (null, held as -1): sent, -1 was the gate's "disabled" and left it so
+            float stop_ratio = charge_mode_config.eeprom_charge_mode_data.coarse_stop_gate_ratio;
+            if (gate_enabled() && stop_ratio >= 0.0f) {
+                gate_set_ratio(stop_ratio, false);
             }
             if (record != NULL) {
                 record->coarse_s = (float) ((coarse_stop_tick - charge_start_tick) * portTICK_PERIOD_MS) / 1000.0f;
@@ -1041,6 +1043,32 @@ const char *charge_mode_get_title(void) {
 }
 
 
+/*
+    What the charge keeps for good: the controller and the tuner (ADR-009, gate 3) and the throws' record (ADR-016,
+    gate 1), from the heap. Taken at the start, when the heap is whole, and by a charge that finds them missing. Taken
+    at the first charge they could land above another's blocks (a fetch's, in flight) and stay there, the heap split
+    around them: no throw's room, some 30 KB in one piece, fitted again until a restart (the review of 2026-12-04, C1).
+    False, and said, when there was no room
+*/
+static bool charge_mode_take_kept(void) {
+    if (step2 == NULL) {
+        step2 = (charge_step2_t *) pvPortMalloc(sizeof(charge_step2_t));
+        if (step2 == NULL) {
+            printf("Charge: no room for the controller, %u bytes\n", (unsigned) sizeof(charge_step2_t));
+            return false;
+        }
+        charge_controller_init(&step2->controller);
+        charge_tuner_init(&step2->tuner, charge_mode_config.eeprom_charge_mode_data.fine_stop_threshold);
+        charge_tuned_profile = -1;
+    }
+    if (!charge_throws_ready()) {
+        printf("Charge: no room for the throws' record\n");
+        return false;
+    }
+    return true;
+}
+
+
 uint8_t charge_mode_menu(void) {
     // No charge with a motor driver not OK, from the menu or the web (ADR-012): the fault screen, before this mode
     // draws anything (step 6). motors_ready() sets up again each driver not OK, so a passing fault does not refuse
@@ -1076,23 +1104,9 @@ uint8_t charge_mode_menu(void) {
 
     charge_mode_config.charge_mode_state = CHARGE_MODE_WAIT_FOR_ZERO;
 
-    // The controller and the tuner, kept from the first charge on (ADR-009, gate 3); none to have, the charge ends at
-    // once and says why. A throw's room is borrowed by the first throw that uses it (charge_mode_wait_for_complete)
-    if (step2 == NULL) {
-        step2 = (charge_step2_t *) pvPortMalloc(sizeof(charge_step2_t));
-        if (step2 != NULL) {
-            charge_controller_init(&step2->controller);
-            charge_tuner_init(&step2->tuner, charge_mode_config.eeprom_charge_mode_data.fine_stop_threshold);
-            charge_tuned_profile = -1;
-        }
-    }
-    if (step2 == NULL) {
-        printf("Charge: no room for the controller, %u bytes\n", (unsigned) sizeof(charge_step2_t));
-        charge_mode_scale_fault("No memory", EVENT_REASON_FAULT, 0, NULL);
-    }
-    // The throws' record (ADR-016, gate 1), as the controller: taken at the first charge and kept
-    else if (!charge_throws_ready()) {
-        printf("Charge: no room for the throws' record\n");
+    // The controller, the tuner and the throws' record, kept from the start; none to have, the charge ends at once and
+    // says why. A throw's room is borrowed by the first throw that uses it (charge_mode_wait_for_complete)
+    if (!charge_mode_take_kept()) {
         charge_mode_scale_fault("No memory", EVENT_REASON_FAULT, 0, NULL);
     }
 
@@ -1178,6 +1192,8 @@ bool charge_mode_config_init(void) {
                        &default_charge_mode_data, sizeof(eeprom_charge_mode_data_t), &charge_mode_layout);
 
     charge_mode_settings_register();
+    // What the charge keeps for good, while the heap is whole; a charge takes it again if there was no room
+    charge_mode_take_kept();
     // What a charge profile's target must pass beside its table's limits: what the digits show at these decimals
     charge_profiles_set_target_check(charge_mode_target_fits);
 

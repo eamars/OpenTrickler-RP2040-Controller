@@ -11,11 +11,15 @@ let purge = null;
 let decimals = 2;
 let purgeSpeed = 0;
 let purgeTimer = null;
+let listsRead = false;          // the loads' and the powders' lists read: Start throws the load the list shows
 
 // The screen's job titles, word for word (charge_state_text() in menu_nav.c)
 const STATUS = {idle: "Ready", starting: "Starting", zeroing: "Zeroing", charging: "Charging",
                 waiting_for_cup_removal: "Lift the cup", waiting_for_cup_return: "Return the cup", fault: "Fault"};
 const VERDICT = {good: "Good", under: "Under", over: "Over"};
+// Why a charge ended on a fault (last.reason), in the screen's words for it (charge_mode.c); "fault" alone has none
+const FAULT = {scale_no_reading: "Scale: no reading", scale_unsteady: "Scale: unsteady",
+               scale_unreliable: "Scale: unreliable", driver_fault: "Motor driver"};
 
 function shown(value) {
     return value === null || value === undefined ? "---" : Number(value).toFixed(decimals);
@@ -49,16 +53,22 @@ function renderCharge() {
     // While the throw waits for zero, a zero puts right a drift the scale crept by (ADR-019, gate 3), and the unit
     // refuses one past it. Once it pours, or waits for the cup, a zero would start a throw on whatever is on the pan
     $("zero").disabled = running && !["starting", "zeroing"].includes(charge.state);
-    $("start").hidden = running;
-    $("stop").hidden = !running;
+    // In a fault the charge waits to be acknowledged, as at the screen: its stop, said OK, in Start's place
+    const fault = charge.state === "fault";
+    $("start").hidden = running || fault;
+    $("start").disabled = !listsRead;
+    $("stop").hidden = !running && !fault;
+    $("stop").textContent = fault ? "OK" : "Stop";
 
     // Colour only where it means something (web-ui-design, rule 5): not ready, then the throw's verdict
     const result = charge.last && charge.last.result;
     const afterThrow = charge.state === "waiting_for_cup_removal" || (!running && result in VERDICT);
     let mood = "normal";
     let status = STATUS[charge.state] || charge.state;
-    if (charge.state === "fault") {
+    if (fault) {
         mood = "over";
+        const reason = charge.last && FAULT[charge.last.reason];
+        status = reason ? `Fault: ${reason}` : STATUS.fault;
     } else if (afterThrow && result in VERDICT) {
         mood = result;
         status = charge.state === "waiting_for_cup_removal" ? `${VERDICT[result]}: lift the cup` : VERDICT[result];
@@ -73,28 +83,40 @@ function renderCharge() {
     $("elapsed").textContent = timed ? `${charge.elapsed_s.toFixed(2)} s` : "";
 }
 
-function renderPurge() {
-    if (purge === null) {
-        return;
-    }
-    const running = purge.state === "running" || purge.state === "starting";
-    // The unit's speed, not this page's: a purge set from the screen or another page shows here too (echo)
-    if (running && typeof purge.speed_rps === "number") {
+function purgeRunning() {
+    return purge !== null && (purge.state === "running" || purge.state === "starting");
+}
+
+// The purge's speed is the unit's, shown or not: the resend keeps what the unit runs at, never this page's old speed
+// over a speed set at the screen (echo). A purge that ended ends the resend
+function followPurge() {
+    if (purgeRunning() && typeof purge.speed_rps === "number") {
         purgeSpeed = purge.speed_rps;
     }
-    // The speed's keys either side of the speed, while a purge runs; the line on what a purge does, before it does
-    document.querySelectorAll("[data-speed]").forEach((key) => key.hidden = !running);
-    $("purge-hint").hidden = running;
-    $("purge-start").hidden = running;
-    $("purge-stop").hidden = !running;
-    $("speed").textContent = purgeSpeed.toFixed(1);
-    $("purge-status").textContent = purge.state === "fault" ? "Fault" : (running ? "Running" : "Ready");
-    $("purge-panel").dataset.mood = purge.state === "fault" ? "over" : "normal";
-    if (!running && purgeTimer !== null) {
+    if (!purgeRunning() && purgeTimer !== null) {
         clearInterval(purgeTimer);
         purgeTimer = null;
         purgeSpeed = 0;
     }
+}
+
+function renderPurge() {
+    if (purge === null) {
+        return;
+    }
+    followPurge();
+    const running = purgeRunning();
+    const fault = purge.state === "fault";
+    // The speed's keys either side of the speed, while a purge runs; the line on what a purge does, before it does
+    document.querySelectorAll("[data-speed]").forEach((key) => key.hidden = !running);
+    $("purge-hint").hidden = running;
+    // In a fault the purge waits to be acknowledged: its stop, said OK, in Start's place
+    $("purge-start").hidden = running || fault;
+    $("purge-stop").hidden = !running && !fault;
+    $("purge-stop").textContent = fault ? "OK" : "Stop purge";
+    $("speed").textContent = purgeSpeed.toFixed(1);
+    $("purge-status").textContent = fault ? "Fault" : (running ? "Running" : "Ready");
+    $("purge-panel").dataset.mood = fault ? "over" : "normal";
 }
 
 // The switch at the Trickler's top: the job that runs is the view shown, and the other cannot be chosen
@@ -121,8 +143,26 @@ function renderSwitch() {
     }
 }
 
+// The loads' and the powders' names, into their lists: Start waits for both, so it never throws a load the list
+// does not show (an empty list read as load 0)
+async function readLists() {
+    const [loads, powders] = await Promise.all([api("GET", "/api/v1/charge_profiles"),
+                                                api("GET", "/api/v1/powder_profiles")]);
+    for (const [list, select] of [[loads, $("load")], [powders, $("powder")]]) {
+        if (list.ok) {
+            const chosen = select.value;
+            select.replaceChildren(...list.data.profiles.map((p) => new Option(p.name, p.id)));
+            select.value = chosen;
+        }
+    }
+    listsRead = loads.ok && powders.ok;
+}
+
 // features: 28
 async function poll() {
+    if (!listsRead) {
+        await readLists();
+    }
     const [c, p] = await Promise.all([api("GET", "/api/v1/charge"), api("GET", "/api/v1/purge")]);
     if (c.ok) {
         charge = c.data;
@@ -138,11 +178,12 @@ async function poll() {
 // The unit's state as it changes, from the event stream (gate 3), in place of a read every 500 ms: drawn while shown
 let tricklerShown = false;
 onUnit("state", (state) => {
+    purge = state.purge;
     if (!tricklerShown) {
+        followPurge();
         return;
     }
     charge = state.charge;
-    purge = state.purge;
     renderCharge();
     renderPurge();
     renderSwitch();
@@ -174,7 +215,8 @@ async function startCharge() {
     if (!await askCup()) {
         return;
     }
-    const reply = await api("POST", "/api/v1/charge/start", {charge_profile: Number($("load").value)});
+    const body = $("load").options.length > 0 ? {charge_profile: Number($("load").value)} : {};
+    const reply = await api("POST", "/api/v1/charge/start", body);
     reply.ok ? say("") : refusal(reply, "Not started");
     poll();
 }
@@ -186,23 +228,26 @@ async function stopCharge() {
 }
 
 // The load, its powder and its target, each written into the chosen load and stored at once (ADR-014), as the screen
-// stores them at its confirm: the page leaves nothing changed and not stored. False when refused, said
-async function writeCharge(values, refused) {
+// stores them at its confirm: the page leaves nothing changed and not stored. False when refused, said: not changed,
+// or changed and not stored when the write went and the store was refused
+async function writeCharge(values, what) {
     let reply = await api("PATCH", "/api/v1/charge", values);
-    if (reply.ok) {
-        reply = await api("POST", "/api/v1/charge_profiles/save", {});
+    if (!reply.ok) {
+        refusal(reply, `${what} not changed`);
+        return false;
     }
-    reply.ok ? say("") : refusal(reply, refused);
+    reply = await api("POST", "/api/v1/charge_profiles/save", {});
+    reply.ok ? say("") : refusal(reply, `${what} changed, not stored`);
     return reply.ok;
 }
 
 async function chooseLoad() {
-    await writeCharge({charge_profile: Number($("load").value)}, "Load not changed");
+    await writeCharge({charge_profile: Number($("load").value)}, "Load");
     poll();
 }
 
 async function choosePowder() {
-    await writeCharge({powder_profile: Number($("powder").value)}, "Powder not changed");
+    await writeCharge({powder_profile: Number($("powder").value)}, "Powder");
     poll();
 }
 
@@ -217,7 +262,7 @@ async function storeTarget() {
         renderCharge();     // nothing to store: an emptied field shows the load's target again
         return target > 0;
     }
-    const stored = await writeCharge({target}, "Target not changed");
+    const stored = await writeCharge({target}, "Target");
     poll();
     return stored;
 }
@@ -250,14 +295,20 @@ async function startPurge() {
     }
     say("");
     purgeSpeed = 0;
+    keepPurge();
+    poll();
+}
+
+// The speed sent again while the purge runs, each time with its 5 s: for a purge begun here or elsewhere alike
+function keepPurge() {
     if (purgeTimer === null) {
         purgeTimer = setInterval(() => purgeSpeed !== 0 && sendPurgeSpeed(), PURGE_RESEND_MS);
     }
-    poll();
 }
 
 function stepPurge(direction) {
     purgeSpeed = Math.max(-PURGE_MAX, Math.min(PURGE_MAX, purgeSpeed + direction * PURGE_STEP));
+    keepPurge();
     sendPurgeSpeed();
 }
 
@@ -293,18 +344,10 @@ PAGES.trickler = {
             document.querySelectorAll("[data-speed]").forEach((b) => b.onclick = () => stepPurge(Number(b.dataset.speed)));
         }
         // The loads' and the powders' names and the charge's decimals again at each visit: each may have changed elsewhere
-        const [loads, powders, settings] = await Promise.all([api("GET", "/api/v1/charge_profiles"),
-                                                              api("GET", "/api/v1/powder_profiles"),
-                                                              api("GET", "/api/v1/settings/charge")]);
+        listsRead = false;
+        const [settings] = await Promise.all([api("GET", "/api/v1/settings/charge"), readLists()]);
         if (settings.ok && settings.data.decimal_places) {
             decimals = settings.data.decimal_places;
-        }
-        for (const [list, select] of [[loads, $("load")], [powders, $("powder")]]) {
-            if (list.ok) {
-                const chosen = select.value;
-                select.replaceChildren(...list.data.profiles.map((p) => new Option(p.name, p.id)));
-                select.value = chosen;
-            }
         }
         startPolling();
     },

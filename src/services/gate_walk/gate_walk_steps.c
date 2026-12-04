@@ -68,6 +68,7 @@ static const job_step_t step_check_match = {
 static const job_step_t step_check_swapped = {
     .name = "swapped", .kind = JOB_STEP_ASK, .title = CHECK_TITLE,
     .lines = {"The plugs are swapped", "Swap the stored ends?"}, .out = "Cancel", .key = "Swap", .answer = "swap",
+    .out_first = true,
     .help = "Each shutter's two ends are given to the other, stored at once; then it is checked again.",
 };
 

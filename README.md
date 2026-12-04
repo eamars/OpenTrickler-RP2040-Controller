@@ -1,6 +1,6 @@
 # OpenTrickler RP2040 Controller
 
-This is the firmware for the controller of the [OpenTrickler](https://github.com/eamars/OpenTrickler), a powder trickler that weighs out a charge on a scale. It runs on a Raspberry Pi Pico W (RP2040) or Pico 2 W (RP2350) on the OpenTrickler's controller board.
+This is the firmware for the controller of the [OpenTrickler](https://github.com/eamars/OpenTrickler), a powder trickler that weighs out a charge on a scale. It runs on a Raspberry Pi Pico W (RP2040), a Pico 2 W (RP2350) or a Waveshare ESP32-S3-Pico on the OpenTrickler's controller board.
 
 [![Join our Discord, help and development news](https://img.shields.io/discord/1140240291123703909?logo=discord&logoColor=white&label=Join%20our%20Discord&color=5865F2)](https://discord.gg/ZhdThA2vrW)
 

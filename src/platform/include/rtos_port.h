@@ -37,6 +37,12 @@ void rtos_critical_exit(void);
 UBaseType_t rtos_critical_enter_from_isr(void);
 void rtos_critical_exit_from_isr(UBaseType_t saved);
 
+/*
+ * The FreeRTOS heap's allocations that found no room, since the start. A failed allocation returns NULL to its caller,
+ * which handles it, on every chip: none stops the unit. Any task
+ */
+uint32_t rtos_heap_failed(void);
+
 #ifdef __cplusplus
 }
 #endif
