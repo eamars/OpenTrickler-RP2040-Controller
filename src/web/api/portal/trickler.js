@@ -70,8 +70,15 @@ function renderCharge() {
         const reason = charge.last && FAULT[charge.last.reason];
         status = reason ? `Fault: ${reason}` : STATUS.fault;
     } else if (afterThrow && result in VERDICT) {
-        mood = result;
-        status = charge.state === "waiting_for_cup_removal" ? `${VERDICT[result]}: lift the cup` : VERDICT[result];
+        // The verdict is the cup's while it waits on the pan, in its colour; after that it is the last throw's, said
+        // so, with no colour. A simulated throw's says so: its weight was never the cup's (ADR-024)
+        const simulated = charge.last.simulated ? ", simulated" : "";
+        if (charge.state === "waiting_for_cup_removal") {
+            mood = result;
+            status = `${VERDICT[result]}${simulated}: lift the cup`;
+        } else {
+            status = `Throw ${charge.last.throw}: ${VERDICT[result]}${simulated}`;
+        }
     } else if (["starting", "zeroing", "waiting_for_cup_return"].includes(charge.state)) {
         mood = "not-ready";
     }

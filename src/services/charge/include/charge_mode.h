@@ -156,11 +156,12 @@ typedef struct {
     uint16_t throw_number;  // this throw's, or the last's: from 1 at each start of the unit
     bool paused;            // a throw waits for readings (ADR-013)
     float target;           // 0: unset
-    float elapsed_s;
+    float elapsed_s;        // the running throw's, else the last one's; NaN before its pour (ADR-024)
     uint16_t last_throw;
     event_result_t last_result;
     event_reason_t last_reason;
     float last_weight;
+    bool last_simulated;    // the last throw was thrown with the simulated scale (ADR-024)
 } charge_status_t;
 void charge_mode_get_status(charge_status_t *status);
 

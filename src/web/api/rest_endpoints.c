@@ -26,9 +26,22 @@ static char rest_page_etag[40];
 // features: 1 3 6
 // The portal (ADR-008, gate 3): one page, gzipped, at /, /mobile and /display_mirror (it opens its Unit page there,
 // where the mirror is), on any network: on its own hotspot, a unit never set up opens the set-up by itself (gate 4).
-// Every browser takes gzip; a client that asks for none is sent it all the same
+// Every browser takes gzip. A client that takes none, an agent's fetch among them, is told in plain text where to
+// read: sent the page all the same, an agent read garbage at the door (ADR-024)
+static const char rest_portal_plain[] =
+    "OpenTrickler, a powder trickler.\n"
+    "\n"
+    "This page is a web app, sent gzipped: a browser opens it.\n"
+    "An AI agent: read GET /api/v1/agent (also /llms.txt), your guide, first.\n"
+    "The API's index: GET /api/v1. Its schema: GET /api/v1/schema, or ?path=<a path> for one part.\n";
+
+
 static void rest_get_portal(const http_server_request_t *request, http_server_reply_t *reply) {
-    (void) request;
+    if (!request->accepts_gzip) {
+        http_server_reply_static(reply, 200, "text/plain; charset=utf-8", rest_portal_plain,
+                                 sizeof(rest_portal_plain) - 1, NULL);
+        return;
+    }
     http_server_reply_static_gzip(reply, 200, "text/html; charset=utf-8", (const char *) web_portal_gz,
                                   web_portal_gz_len, rest_page_etag);
 }

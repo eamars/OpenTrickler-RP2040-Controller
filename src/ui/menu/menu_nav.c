@@ -1209,7 +1209,7 @@ static void chart_sample(void) {
     share = share < 0.0f ? 0.0f : (share > 1.25f ? 1.25f : share);
     uint8_t point = (uint8_t) lroundf(share * MENU_CHART_TARGET);
     // Every step's time passed since the last point takes the weight now: a refresh comes about once a step
-    uint32_t now_ms = (uint32_t) lroundf(charge.elapsed_s * 1000.0f);
+    uint32_t now_ms = isfinite(charge.elapsed_s) ? (uint32_t) lroundf(charge.elapsed_s * 1000.0f) : 0u;
     while ((uint32_t) chart_count * chart_step_ms <= now_ms) {
         if (chart_count == MENU_CHART_POINTS) {
             for (uint8_t idx = 0; idx < MENU_CHART_POINTS / 2; idx += 1) {

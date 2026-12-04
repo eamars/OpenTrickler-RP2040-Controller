@@ -112,6 +112,7 @@ typedef struct {
     char content_type[48];
     char if_none_match[48];
     char last_event_id[24];                // "<boot>-<seq>"
+    bool accepts_gzip;                     // its Accept-Encoding names gzip, or any (ADR-024)
     char pin[12];                          // the Cookie's pin=, as it came, for the write guard (ADR-016, gate 3)
     long content_length;
     bool chunked_request;
@@ -184,6 +185,7 @@ typedef struct {
     const char *suffix;         // after "{id}", or NULL
     http_server_handler_t handler;
     const http_server_upload_t *upload;     // a body in pieces, in place of handler; or NULL
+    const char *query_names;    // the query's names it takes, by commas ("after,wait"); NULL: none (ADR-024)
 } route_t;
 
 
@@ -265,6 +267,12 @@ static http_server_method_t parse_method(const char *s, size_t len) {
 
 
 bool http_server_add_route(http_server_method_t method, const char *path, http_server_handler_t handler) {
+    return http_server_add_route_query(method, path, handler, NULL);
+}
+
+
+bool http_server_add_route_query(http_server_method_t method, const char *path, http_server_handler_t handler,
+                                 const char *query_names) {
     if (routes == NULL) {
         routes = pvPortMalloc(sizeof(route_t) * HTTP_SERVER_ROUTES);
         if (routes == NULL) {
@@ -281,6 +289,7 @@ bool http_server_add_route(http_server_method_t method, const char *path, http_s
     route->path = path;
     route->handler = handler;
     route->upload = NULL;
+    route->query_names = query_names;
     const char *id = strstr(path, "{id}");
     if (id != NULL) {
         route->prefix_len = (size_t) (id - path);
@@ -387,6 +396,7 @@ static void slot_reset_request(slot_t *slot) {
     slot->content_type[0] = '\0';
     slot->if_none_match[0] = '\0';
     slot->last_event_id[0] = '\0';
+    slot->accepts_gzip = false;
     slot->pin[0] = '\0';
     slot->content_length = 0;
     slot->chunked_request = false;
@@ -914,6 +924,46 @@ bool http_server_wrote_within(uint32_t ms) {
 }
 
 
+// Whether a name is one of names, by commas
+static bool name_listed(const char *names, const char *name, size_t name_len) {
+    while (names != NULL && *names) {
+        const char *end = strchr(names, ',');
+        size_t len = end ? (size_t) (end - names) : strlen(names);
+        if (len == name_len && strncmp(names, name, len) == 0) {
+            return true;
+        }
+        names = end ? end + 1 : NULL;
+    }
+    return false;
+}
+
+
+// The first of the query's names the route does not take, into bad (letters, digits, '_' and '-' kept, at most
+// bad_len - 1); false when it takes them all
+static bool query_name_unknown(const char *query, const char *names, char *bad, size_t bad_len) {
+    const char *pair = query;
+    while (pair != NULL && *pair) {
+        const char *end = strchr(pair, '&');
+        size_t pair_len = end ? (size_t) (end - pair) : strlen(pair);
+        const char *equals = memchr(pair, '=', pair_len);
+        size_t name_len = equals ? (size_t) (equals - pair) : pair_len;
+        if (name_len > 0 && !name_listed(names, pair, name_len)) {
+            size_t n = 0;
+            for (size_t idx = 0; idx < name_len && n + 1 < bad_len; idx += 1) {
+                char c = pair[idx];
+                if (isalnum((unsigned char) c) || c == '_' || c == '-') {
+                    bad[n++] = c;
+                }
+            }
+            bad[n] = '\0';
+            return true;
+        }
+        pair = end ? end + 1 : NULL;
+    }
+    return false;
+}
+
+
 static void slot_dispatch(slot_t *slot) {
     http_server_request_t *request = &slot->request;
     http_server_reply_t reply;
@@ -974,6 +1024,23 @@ static void slot_dispatch(slot_t *slot) {
     }
     reply.allow[0] = '\0';
     request->last_event_id = slot->last_event_id[0] ? slot->last_event_id : NULL;
+    request->accepts_gzip = slot->accepts_gzip;
+
+    // Under /api/, a query's name the path does not take is refused, as an action's body refuses a field it does
+    // not take: an agent's ?path= on a path without one was answered whole, in silence (ADR-024). The pages take any
+    char bad[24];
+    if (strncmp(request->path, "/api/", 5) == 0 && query_name_unknown(request->query, found->query_names, bad,
+                                                                         sizeof(bad))) {
+        int len = snprintf(reply_scratch, sizeof(reply_scratch),
+                           "{\"error\":{\"code\":\"unknown_parameter\",\"field\":\"%s\",\"message\":\"the path "
+                           "takes %s%s\",\"see\":\"/api/v1/schema\"}}", bad,
+                           found->query_names != NULL ? "only " : "no query",
+                           found->query_names != NULL ? found->query_names : "");
+        http_server_reply_send(&reply, 400, "application/json", (size_t) len);
+        stats.refused += 1;
+        slot_take_reply(slot, &reply);
+        return;
+    }
 
     found->handler(request, &reply);     // never an upload's route: those are taken at their headers
     stats.requests += 1;
@@ -1053,6 +1120,28 @@ static bool slot_parse_request_line(slot_t *slot) {
 }
 
 
+// Whether an Accept-Encoding takes gzip: named, or "*", and not given a q of 0
+static bool accepts_gzip(const char *value) {
+    for (const char *at = value; *at != '\0';) {
+        at = skip_spaces(at);
+        size_t len = strcspn(at, ",;");
+        bool named = (len == 4 && strncasecmp(at, "gzip", 4) == 0) || (len == 1 && at[0] == '*');
+        const char *next = at + len;
+        bool refused = false;
+        if (*next == ';') {
+            const char *q = skip_spaces(next + 1);
+            refused = strncasecmp(q, "q=0", 3) == 0 && strspn(q + 3, ".0") == strcspn(q + 3, ", \t");
+            next += strcspn(next, ",");
+        }
+        if (named && !refused) {
+            return true;
+        }
+        at = *next == ',' ? next + 1 : next;
+    }
+    return false;
+}
+
+
 static void slot_take_header(slot_t *slot) {
     const char *line = slot->line;
     const char *colon = strchr(line, ':');
@@ -1086,6 +1175,9 @@ static void slot_take_header(slot_t *slot) {
     else if (header_is(line, name_len, "Last-Event-ID")) {
         copy_value(slot->last_event_id, sizeof(slot->last_event_id), value);
     }
+    else if (header_is(line, name_len, "Accept-Encoding")) {
+        slot->accepts_gzip = accepts_gzip(value);
+    }
     else if (header_is(line, name_len, "Expect")) {
         slot->expect_continue = strncasecmp(value, "100-continue", 12) == 0;
     }
@@ -1111,7 +1203,7 @@ static void slot_take_header(slot_t *slot) {
 // A header the server reads, by its name at the start of a line
 static bool header_is_kept(const char *line, size_t len) {
     static const char *const kept[] = {"Host", "Content-Length", "Content-Type", "Connection", "If-None-Match",
-                                       "Last-Event-ID", "Expect", "Transfer-Encoding"};
+                                       "Last-Event-ID", "Expect", "Transfer-Encoding", "Accept-Encoding"};
     for (size_t idx = 0; idx < sizeof(kept) / sizeof(kept[0]); idx += 1) {
         size_t name_len = strlen(kept[idx]);
         if (len > name_len && strncasecmp(line, kept[idx], name_len) == 0 && line[name_len] == ':') {
