@@ -66,6 +66,9 @@ const eeprom_charge_mode_data_t default_charge_mode_data = {
     // 2026-11-27)
     .auto_tune = false,
     .forecast = false,
+
+    // ADR-022: the fixed wait of every version before it, so an updated unit does as it did
+    .precharge_delay_ms = 500,
 };
 
 // Configures
@@ -832,14 +835,18 @@ void charge_mode_wait_for_complete() {
 
     // Close the gate if the servo gate is present
     if (gate_enabled()) {
-    gate_set_ratio(GATE_RATIO_CLOSED, true);
+        gate_set_ratio(GATE_RATIO_CLOSED, true);
     }
+    TickType_t closed_tick = xTaskGetTickCount();
 
     // Precharge
     if (charge_mode_config.eeprom_charge_mode_data.precharge_enable &&
     gate_enabled()) {
-        // Set a fixed delay between closing the gate and precharge to allow the gate to fully close
-        vTaskDelay(pdMS_TO_TICKS(500));
+        // The gate's close returns when its command ends, not when the servo arrives: the person's wait lets it get
+        // there before powder comes behind it (ADR-022)
+        vTaskDelay(pdMS_TO_TICKS(charge_mode_config.eeprom_charge_mode_data.precharge_delay_ms));
+        printf("Charge: precharge after %lu ms\n",
+               (unsigned long) ((xTaskGetTickCount() - closed_tick) * portTICK_PERIOD_MS));
 
         // Start the pre-charge
         motor_set_speed(SELECT_COARSE_TRICKLER_MOTOR, charge_mode_config.eeprom_charge_mode_data.precharge_speed_rps);

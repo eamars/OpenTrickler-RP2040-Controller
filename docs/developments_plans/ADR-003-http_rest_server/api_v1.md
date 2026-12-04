@@ -309,6 +309,7 @@ Each is `GET` and `PATCH`; the schema names its save path. "When" is when a chan
 | `coarse_stop_backoff_turns` | number | turns | 0.125 to 2 *p*, step 0.125 | now | `c15` |
 | `coarse_stop_backoff_speed_rps` | number | rev/s | 0 to 100; 0 is the coarse motor's minimum speed; used up to its `max_speed_rps` | now | `c16` |
 | `precharge_enable` | boolean | | | now | `c10` |
+| `precharge_delay_ms` | integer | ms | 0 to 2,000, 500 by default: the wait after the gate closes before the precharge, RST not read meanwhile (ADR-022; before it a fixed 500) | now | |
 | `precharge_time_ms` | integer | ms | 0 to 5,000 *p* (RST is not read while it runs) | now | `c11` |
 | `precharge_speed_rps` | number | rev/s | 0 to 100; used up to the coarse motor's `max_speed_rps` | now | `c12` |
 | `colour_good`, `colour_under`, `colour_over`, `colour_not_ready` | colour | | | now | `c1` to `c4` (`neopixel_..._colour`) |

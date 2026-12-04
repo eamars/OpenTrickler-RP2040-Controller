@@ -214,6 +214,7 @@ static void charge_record(void) {
     defaults.cup_weight = -1.0f;
     defaults.auto_tune = false;
     defaults.forecast = false;
+    defaults.precharge_delay_ms = 500;
 
     // v1.21's record as its own build laid it out, each field a value of its own
     uint8_t v121[52];
@@ -247,7 +248,8 @@ static void charge_record(void) {
           "v1.21's charge record: every field it had read from its own place");
     check(!charge.coarse_stop_backoff_enable && charge.coarse_stop_backoff_turns == 0.25f &&
           charge.coarse_stop_backoff_speed_rps == 1.0f && charge.cup_capacity == -1.0f && charge.cup_weight == -1.0f &&
-          !charge.auto_tune && !charge.forecast, "the fields v2 added at their defaults: the new features off");
+          !charge.auto_tune && !charge.forecast && charge.precharge_delay_ms == 500,
+          "the fields v2 added at their defaults: the new features off, the precharge's wait 500 ms");
     static eeprom_charge_mode_data_t back;
     check(config_read_stored(CHARGE_ADDR, &back, sizeof(back)) && memcmp(&back, &charge, sizeof(back)) == 0,
           "and stored at this version's size");
@@ -262,6 +264,23 @@ static void charge_record(void) {
     save_config_now(CHARGE_ADDR, v118, sizeof(v118));
     ok = load_config_layout(CHARGE_ADDR, &charge, &defaults, sizeof(charge), &charge_mode_layout);
     check(ok && memcmp(&charge, &defaults, sizeof(charge)) == 0, "a layout before v1.21 gets the defaults, not a shifted prefix");
+
+    // v2.0.1's record (80 bytes, as the v2.0 beta's): every field kept, the precharge's wait appended at its default,
+    // the fixed 500 ms it waited (ADR-022)
+    static eeprom_charge_mode_data_t v201;
+    memcpy(&v201, &back, sizeof(v201));
+    v201.precharge_time_ms = 1700;
+    v201.cup_capacity = 42.5f;
+    v201.auto_tune = true;
+    v201.forecast = true;
+    _Static_assert(offsetof(eeprom_charge_mode_data_t, precharge_delay_ms) == 80, "appended at 80, past v2.0's 80 bytes");
+    fake_eeprom_erase();
+    save_config_now(CHARGE_ADDR, &v201, 80);
+    ok = load_config_layout(CHARGE_ADDR, &charge, &defaults, sizeof(charge), &charge_mode_layout);
+    check(ok && memcmp(&charge, &v201, 80) == 0 && charge.precharge_delay_ms == 500,
+          "v2.0.1's charge record: every field kept, the precharge's wait 500 ms");
+    check(config_read_stored(CHARGE_ADDR, &back, sizeof(back)) && memcmp(&back, &charge, sizeof(back)) == 0,
+          "and stored at this version's size");
 }
 
 
