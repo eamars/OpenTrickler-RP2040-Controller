@@ -122,6 +122,19 @@ static bool api_only(http_server_reply_t *reply, const http_json_member_t *membe
 }
 
 
+// A text field given as another kind (a number, true, false, null) is refused as such: {"ssid": null} is no network
+// named "null". True when it is absent or text; false with 400 wrong_type sent
+static bool api_text(http_server_reply_t *reply, const http_json_member_t *member, const char *field) {
+    if (member == NULL || member->kind == HTTP_JSON_STRING) {
+        return true;
+    }
+    char message[48];
+    snprintf(message, sizeof(message), "%s is text, in quotes", field);
+    api_error(reply, 400, "wrong_type", field, message, NULL);
+    return false;
+}
+
+
 static const char *update_state_name(update_state_t state);
 
 
@@ -177,8 +190,12 @@ static void api_driver_fault(http_server_reply_t *reply) {
 }
 
 
-// The body is {}: false with the error sent
+// The body is {}, or no bytes at all, which is read as {}: a stop sent with no body still stops. False with the
+// error sent
 static bool api_empty(const http_server_request_t *request, http_server_reply_t *reply) {
+    if (request->body_len == 0) {
+        return true;
+    }
     http_json_member_t members[HTTP_JSON_MEMBERS_MAX];
     size_t count;
     return api_body(request, reply, members, &count) && api_only(reply, members, count, NULL, 0);
@@ -697,7 +714,8 @@ static void api_v1_calibration_start(const http_server_request_t *request, http_
             api_error(reply, 400, "wrong_type", "profile", "profile is a powder profile's id", NULL);
             return;
         }
-        if (profile_get((uint16_t) (value < 0 ? 0xFFFF : value)) == NULL) {
+        // The range before the cast: 65,536 cast is 0
+        if (value < 0 || value >= MAX_PROFILE_CNT || profile_get((uint16_t) value) == NULL) {
             api_error(reply, 400, "out_of_range", "profile", "no such powder profile", NULL);
             return;
         }
@@ -705,6 +723,9 @@ static void api_v1_calibration_start(const http_server_request_t *request, http_
     }
     const http_json_member_t *member = api_member(members, count, "part");
     char name[16] = "";
+    if (!api_text(reply, member, "part")) {
+        return;
+    }
     if (member == NULL || !http_json_string_value(member, name, sizeof(name)) ||
         calibration_part_from_name(name) == CALIBRATION_PART_NONE) {
         api_error(reply, 400, "not_a_choice", "part", "part is cup, scale or powder", NULL);
@@ -922,6 +943,9 @@ static void api_v1_calibration_answer(const http_server_request_t *request, http
     }
     const http_json_member_t *member = api_member(members, count, "answer");
     char word[16] = "";
+    if (!api_text(reply, member, "answer")) {
+        return;
+    }
     if (member == NULL || !http_json_string_value(member, word, sizeof(word))) {
         api_error(reply, 400, "wrong_type", "answer", "answer is a word, and is given", NULL);
         return;
@@ -1002,6 +1026,16 @@ static void api_v1_stop(const http_server_request_t *request, http_server_reply_
         return;
     }
     activity_t before = activity_get();
+    if (before == ACTIVITY_NONE) {
+        activity_start_pending(&before);    // a start asked and not yet begun is what the stop stops
+    }
+    // As POST /api/v1/update/stop: an install under way is not stopped, and is not said stopped
+    update_status_t update;
+    update_status(&update);
+    if (before == ACTIVITY_UPDATE && update.state == UPDATE_INSTALLING) {
+        api_error(reply, 409, "busy", NULL, "installing: the restart into its trial is under way", NULL);
+        return;
+    }
     bool stopped = activity_request_stop(ACTIVITY_NONE, ACTIVITY_BY_API);
     size_t room;
     char *out = http_server_reply_buffer(reply, &room);
@@ -1957,6 +1991,9 @@ static void api_v1_agent_hello(const http_server_request_t *request, http_server
     }
     char name[API_V1_HELLO_NAME_MAX + 1] = "Claude-chan";
     const http_json_member_t *member = api_member(members, count, "name");
+    if (!api_text(reply, member, "name")) {
+        return;
+    }
     if (member != NULL) {
         bool fits = http_json_string_value(member, name, sizeof(name)) && name[0] != '\0';
         for (const char *at = name; fits && *at != '\0'; at += 1) {
@@ -2036,12 +2073,19 @@ static int api_v1_pin_guard(const char *pin, const uint8_t peer[4], const uint8_
 }
 
 
+// A job runs, or a start is asked and about to begin: a restart or an erase would cut it
+static bool api_job_runs_or_starts(void) {
+    activity_t asked;
+    return activity_job_runs() || activity_start_pending(&asked);
+}
+
+
 static void api_v1_system_restart(const http_server_request_t *request, http_server_reply_t *reply) {
     if (!api_empty(request, reply)) {
         return;
     }
-    if (activity_job_runs()) {
-        api_busy(reply, "a job runs: stop it first");
+    if (api_job_runs_or_starts()) {
+        api_busy(reply, "a job runs or is starting: stop it first");
         return;
     }
     if (!api_v1_restart_later(false)) {
@@ -2070,8 +2114,8 @@ static void api_v1_system_factory_reset(const http_server_request_t *request, ht
         api_error(reply, 400, "confirm_missing", "confirm", "send {\"confirm\": \"factory_reset\"}: it cannot be undone", NULL);
         return;
     }
-    if (activity_job_runs()) {
-        api_busy(reply, "a job runs: stop it first");
+    if (api_job_runs_or_starts()) {
+        api_busy(reply, "a job runs or is starting: stop it first");
         return;
     }
     if (config_holding_writes()) {
@@ -2176,8 +2220,10 @@ static void api_v1_write_network(http_server_reply_t *reply, int status) {
 
 // --- The set-up's networks and join (ADR-008, gate 4)
 
-// {"scanning": ..., "networks": [{"ssid", "rssi", "auth"}, ...]}, strongest first
+// {"scanning": ..., "networks": [{"ssid", "rssi", "auth"}, ...]}, strongest first: as many as the reply holds, so in a
+// crowded place the weakest are left out, never the reply
 static void api_v1_write_networks(http_server_reply_t *reply, int status) {
+    static const char end[] = "]}";
     size_t room;
     char *out = http_server_reply_buffer(reply, &room);
     size_t len = 0;
@@ -2186,6 +2232,7 @@ static void api_v1_write_networks(http_server_reply_t *reply, int status) {
     http_json_raw(out, room, &len, ",\"networks\":[");
     wireless_network_t network;
     for (size_t idx = 0; wireless_network_at(idx, &network); idx += 1) {
+        size_t before = len;
         http_json_raw(out, room, &len, idx == 0 ? "{\"ssid\":" : ",{\"ssid\":");
         http_json_string(out, room, &len, network.ssid);
         http_json_raw(out, room, &len, ",\"rssi\":");
@@ -2193,8 +2240,13 @@ static void api_v1_write_networks(http_server_reply_t *reply, int status) {
         http_json_raw(out, room, &len, ",\"auth\":");
         http_json_string(out, room, &len, network.auth);
         http_json_raw(out, room, &len, "}");
+        if (!http_json_fits(room, len + sizeof(end) - 1)) {
+            len = before;
+            out[len] = '\0';
+            break;
+        }
     }
-    http_json_raw(out, room, &len, "]}");
+    http_json_raw(out, room, &len, end);
     api_send(reply, status, room, len);
 }
 
@@ -2234,6 +2286,10 @@ static void api_v1_wifi_join(const http_server_request_t *request, http_server_r
     char key[72] = "";
     char auth[16] = "wpa2_mixed";
     const http_json_member_t *member = api_member(members, count, "ssid");
+    if (!api_text(reply, member, "ssid") || !api_text(reply, api_member(members, count, "password"), "password") ||
+        !api_text(reply, api_member(members, count, "auth"), "auth")) {
+        return;
+    }
     if (member == NULL || !http_json_string_value(member, ssid, sizeof(ssid))) {
         api_error(reply, 400, "wrong_type", "ssid", "ssid: the network's name, a string", NULL);
         return;
@@ -2331,13 +2387,19 @@ static void api_v1_patch_setup(const http_server_request_t *request, http_server
     char network[SETUP_NETWORK_MAX] = "";
     setup_step_t step;
     const http_json_member_t *member = api_member(members, count, "step");
+    if (!api_text(reply, member, "step")) {
+        return;
+    }
     if (member == NULL || !http_json_string_value(member, name, sizeof(name)) || !setup_step_from_name(name, &step) ||
         step == SETUP_STEP_CODE || step == SETUP_STEP_DONE) {
-        api_error(reply, 400, "not_a_choice", "step", "step: wifi, scale, motors or ready (done: POST setup/done)",
+        api_error(reply, 400, "not_a_choice", "step", "step: wifi, scale, motors, gate or ready (done: POST setup/done)",
                   NULL);
         return;
     }
     member = api_member(members, count, "network");
+    if (member != NULL && member->kind != HTTP_JSON_NULL && !api_text(reply, member, "network")) {
+        return;
+    }
     if (member != NULL && member->kind != HTTP_JSON_NULL &&
         (!http_json_string_value(member, network, sizeof(network)) || network[0] == '\0')) {
         api_error(reply, 400, "out_of_range", "network", "network: its name, 1 to 31 bytes, or null", NULL);
@@ -2430,9 +2492,10 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/answer\",\"fields\":[{\"name\":\"answer\","
     "\"type\":\"choice\",\"choices\":["
     "{\"value\":\"next\"},{\"value\":\"full\"},{\"value\":\"keep\"},{\"value\":\"done\"},"
-    "{\"value\":\"go_on\"}],\"required\":true}],"
+    "{\"value\":\"go_on\"},{\"value\":\"save\"}],\"required\":true}],"
     "\"refused_while\":\"never\",\"about\":\"the person's answer at a step: next at cup_on, full at fill, keep "
-    "at keep, done at empty and failed, go_on at paused. 409 not_now at another step, 409 not_running\","
+    "at keep, done at empty and failed, go_on at paused, save at result (as /save, with its 409 not_kept). 409 "
+    "not_now at another step, 409 not_running\","
     "\"example\":{\"answer\":\"next\"}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/pour\",\"fields\":[{\"name\":\"turns\","
     "\"type\":\"number\",\"unit\":\"turns\",\"min\":-0.5,\"max\":0.5,\"required\":true}],\"refused_while\":"
@@ -2503,7 +2566,7 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/system/factory_reset\",\"fields\":[{\"name\":\"confirm\",\"type\":\"choice\","
     "\"choices\":[{\"value\":\"factory_reset\",\"label\":\"Factory reset\"}],\"required\":true}],\"refused_while\":\"a_job_runs\","
     "\"about\":\"erases the stored settings and restarts (202): the unit then leaves the network and comes back as "
-    "its own access point, with a new id and host name. 400 confirm_missing without the confirmation; 409 on_trial "
+    "its own access point, with the same id and host name (the id is the chip's). 400 confirm_missing without the confirmation; 409 on_trial "
     "while an update runs on trial; 409 no_storage when the settings' EEPROM does not answer\","
     "\"example\":{\"confirm\":\"factory_reset\"}}",
 };
@@ -2649,6 +2712,9 @@ static void api_v1_gate_walk_start(const http_server_request_t *request, http_se
     }
     const http_json_member_t *member = api_member(members, count, "part");
     char part[16] = "walk";
+    if (!api_text(reply, member, "part")) {
+        return;
+    }
     if (member != NULL && (!http_json_string_value(member, part, sizeof(part)) ||
                            job_steps_flow(&gate_walk_job, part) == NULL)) {
         api_error(reply, 400, "not_a_choice", "part", "part is walk or check", NULL);
@@ -2681,6 +2747,9 @@ static void api_v1_gate_walk_answer(const http_server_request_t *request, http_s
     }
     const http_json_member_t *member = api_member(members, count, "answer");
     char word[16] = "";
+    if (!api_text(reply, member, "answer")) {
+        return;
+    }
     if (member == NULL || !http_json_string_value(member, word, sizeof(word))) {
         api_error(reply, 400, "wrong_type", "answer", "answer is a word, and is given", NULL);
         return;
@@ -2788,8 +2857,8 @@ static const char *const api_v1_schema_gate_states[] = {
 
 static const char *const api_v1_schema_states[] = {
     "\"activity\":[{\"value\":\"none\",\"about\":\"no job: the menu's forms\"},{\"value\":\"charge\"},"
-    "{\"value\":\"purge\"},{\"value\":\"view\",\"about\":\"a person has a screen open at the unit that is not a job (the Wi-Fi "
-    "information, a driver's fault): a start is refused until it is closed there\"},{\"value\":\"update\","
+    "{\"value\":\"purge\"},{\"value\":\"view\",\"about\":\"never reported since ADR-010 (a job takes the screen "
+    "from any page); kept as a name of v1\"},{\"value\":\"update\","
     "\"about\":\"a firmware update (ADR-004)\"},{\"value\":\"calibration\",\"about\":\"a part of the "
     "calibration (ADR-009)\"},{\"value\":\"gate_walk\",\"about\":\"the servo gate set up by watching it "
     "(ADR-020)\"}]",
@@ -2882,7 +2951,7 @@ static const char *const api_v1_schema_events[] = {
     "{\"source\":\"setting\",\"kind\":\"stored\",\"carries\":[\"by\",\"path\"],\"about\":\"what was written stored "
     "where it was not; path: the save's, so every resource stored by it is saved again\"}",
     "{\"source\":\"setup\",\"kind\":\"step\",\"carries\":[\"step\",\"by\"],\"about\":\"the set-up went on to a step "
-    "(code, wifi, scale, motors, ready, done): read GET /api/v1/setup; the unit's screen shows the same stage\"}",
+    "(code, wifi, scale, motors, gate, ready, done): read GET /api/v1/setup; the unit's screen shows the same stage\"}",
     "{\"source\":\"wifi\",\"kind\":\"joining\",\"carries\":[],\"about\":\"the set-up's join began: GET "
     "/api/v1/network's station names the network\"}",
     "{\"source\":\"wifi\",\"kind\":\"joined\",\"carries\":[],\"about\":\"the set-up's join joined: the network "

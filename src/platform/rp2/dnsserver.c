@@ -46,9 +46,11 @@ static void dns_socket_free(struct udp_pcb **udp) {
     }
 }
 
-static int dns_socket_bind(struct udp_pcb **udp, uint32_t ip, uint16_t port) {
+// Bound to the hotspot's interface alone, as its DHCP server is: bound to any, it answered the home network too
+static int dns_socket_bind(struct udp_pcb **udp, struct netif *netif, uint32_t ip, uint16_t port) {
     ip_addr_t addr;
     IP4_ADDR(&addr, ip >> 24 & 0xff, ip >> 16 & 0xff, ip >> 8 & 0xff, ip & 0xff);
+    udp_bind_netif(*udp, netif);
     err_t err = udp_bind(*udp, &addr, port);
     if (err != ERR_OK) {
         ERROR_printf("dns failed to bind to port %u: %d", port, err);
@@ -73,7 +75,8 @@ static void dump_bytes(const uint8_t *bptr, uint32_t len) {
 }
 #endif
 
-static int dns_socket_sendto(struct udp_pcb **udp, const void *buf, size_t len, const ip_addr_t *dest, uint16_t port) {
+static int dns_socket_sendto(struct udp_pcb **udp, struct netif *netif, const void *buf, size_t len,
+                             const ip_addr_t *dest, uint16_t port) {
     if (len > 0xffff) {
         len = 0xffff;
     }
@@ -85,7 +88,7 @@ static int dns_socket_sendto(struct udp_pcb **udp, const void *buf, size_t len, 
     }
 
     memcpy(p->payload, buf, len);
-    err_t err = udp_sendto(*udp, p, dest, port);
+    err_t err = udp_sendto_if(*udp, p, dest, port, netif);
 
     pbuf_free(p);
 
@@ -170,6 +173,12 @@ static void dns_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p, 
     }
     DEBUG_printf("\n");
 
+    // The name ended, and its type and class came, within the bytes received: a label's length can point past them
+    if (question_ptr + 4 > question_ptr_end) {
+        DEBUG_printf("Question cut short\n");
+        goto ignore_request;
+    }
+
     // Check question length
     if (question_ptr - question_ptr_start > 255) {
         DEBUG_printf("Invalid question length\n");
@@ -211,18 +220,19 @@ static void dns_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p, 
 
     // Send the reply
     DEBUG_printf("Sending %d byte reply to %s:%d\n", answer_ptr - dns_msg, ipaddr_ntoa(src_addr), src_port);
-    dns_socket_sendto(&d->udp, &dns_msg, answer_ptr - dns_msg, src_addr, src_port);
+    dns_socket_sendto(&d->udp, d->netif, &dns_msg, answer_ptr - dns_msg, src_addr, src_port);
 
 ignore_request:
     pbuf_free(p);
 }
 
-void dns_server_init(dns_server_t *d, ip_addr_t *ip) {
+void dns_server_init(dns_server_t *d, ip_addr_t *ip, struct netif *netif) {
+    d->netif = netif;
     if (dns_socket_new_dgram(&d->udp, d, dns_server_process) != ERR_OK) {
         DEBUG_printf("dns server failed to start\n");
         return;
     }
-    if (dns_socket_bind(&d->udp, 0, PORT_DNS_SERVER) != ERR_OK) {
+    if (dns_socket_bind(&d->udp, netif, 0, PORT_DNS_SERVER) != ERR_OK) {
         DEBUG_printf("dns server failed to bind\n");
         return;
     }

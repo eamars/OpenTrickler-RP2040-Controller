@@ -32,8 +32,11 @@ let unitPaths = new Set();
 async function readCarries() {
     if (unitCarries === null) {
         const index = await api("GET", "/api/v1");
-        unitCarries = index.ok ? Object.fromEntries((index.data.features || []).map((f) => [f.name, f.present])) : {};
-        unitPaths = new Set(index.ok ? (index.data.resources || []).map((r) => r.path) : []);
+        if (!index.ok) {
+            return {};      // nothing kept: read again at the next visit, not a unit that carries nothing
+        }
+        unitCarries = Object.fromEntries((index.data.features || []).map((f) => [f.name, f.present]));
+        unitPaths = new Set((index.data.resources || []).map((r) => r.path));
     }
     return unitCarries;
 }
@@ -523,6 +526,7 @@ function followSteps(job, options = {}) {
         if (!ownsJobPoll(path, owner) || (options.page && pageShown !== options.page)) {
             if (ownsJobPoll(path, owner)) {
                 stopJobPoll(path);
+                hideJobSheet(job.path);     // the page went from under it (the browser's Back): no sheet left frozen
             }
             return;
         }
@@ -560,9 +564,10 @@ function followSteps(job, options = {}) {
 
 const known = (value) => value !== null && value !== undefined;
 
-// A weight is a number alone: the unit is the scale's, and the firmware assumes none (the owner, 2026-11-29)
-function weightText(value) {
-    return known(value) ? value.toFixed(2) : "Not done";
+// A weight is a number alone: the unit is the scale's, and the firmware assumes none (the owner, 2026-11-29). At the
+// charge's decimal places, as every weight the page shows
+function weightText(value, places) {
+    return known(value) ? value.toFixed(places) : "Not done";
 }
 
 function msText(ms) {
@@ -573,8 +578,10 @@ function line(label, value) {
     return element("div", {class: "field inline"}, element("span", {}, label), element("output", {}, value));
 }
 
+// The page left: its poll ends, and its sheet with it, which nothing would follow or close
 function stopCalibrationPoll() {
     stopJobPoll(`${CALIBRATION}/view`);
+    hideJobSheet(CALIBRATION);
 }
 
 /*
@@ -590,6 +597,7 @@ function drawCalibration(options = {}) {
     const page = options.page || "settings";
     const box = element("div", {class: "calibration"});
     let drawnKey = null;                // the records and the state the cards were built for
+    let places = 2;                     // the charge's decimal places, read with the records
     const follow = () => followSteps(jobAt(CALIBRATION), {
         owner: box, page,
         shows: (view) => !forPowder || (view.part === "powder" && view.of === options.profile),
@@ -617,7 +625,7 @@ function drawCalibration(options = {}) {
         const slot = (part, text) => element("div", {class: "field"}, startKey(part, text));
         return [
             element("div", {class: "fields"}, element("h3", {class: "fields-title"}, "Cup"),
-                    line("Capacity", weightText(cup.capacity)),
+                    line("Capacity", weightText(cup.capacity, places)),
                     slot("cup", "Calibrate the cup")),
             element("div", {class: "fields"}, element("h3", {class: "fields-title"}, "Scale"),
                     line("Settle time", msText(scale.settle_ms)),
@@ -653,7 +661,10 @@ function drawCalibration(options = {}) {
         if (pageShown !== page || (drawnKey !== null && !box.isConnected)) {
             return;
         }
-        const reply = await api("GET", CALIBRATION);
+        const [reply, charge] = await Promise.all([api("GET", CALIBRATION), api("GET", "/api/v1/settings/charge")]);
+        if (charge.ok && charge.data.decimal_places) {
+            places = charge.data.decimal_places;
+        }
         if (reply.ok) {
             draw(reply.data);
         } else if (drawnKey === null) {

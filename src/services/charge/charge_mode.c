@@ -791,8 +791,10 @@ void charge_mode_wait_for_complete() {
         if (coarse_moved && !controller->coarse_moves) {
             coarse_moved = false;
             coarse_stop_tick = xTaskGetTickCount();
-            if (gate_enabled()) {
-                gate_set_ratio(charge_mode_config.eeprom_charge_mode_data.coarse_stop_gate_ratio, false);
+            // Not moved when the ratio is not set (null, held as -1): sent, -1 was the gate's "disabled" and left it so
+            float stop_ratio = charge_mode_config.eeprom_charge_mode_data.coarse_stop_gate_ratio;
+            if (gate_enabled() && stop_ratio >= 0.0f) {
+                gate_set_ratio(stop_ratio, false);
             }
             if (record != NULL) {
                 record->coarse_s = (float) ((coarse_stop_tick - charge_start_tick) * portTICK_PERIOD_MS) / 1000.0f;

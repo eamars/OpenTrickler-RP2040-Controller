@@ -3,8 +3,8 @@ A release, built (ADR-004, gate 3; ADR-007, U3): every target's builds from one 
 (scripts/release_manifest.py). One release train (ADR-007, U3): every release carries every target, all at one version,
 and a unit takes its own image by its board's key. CI runs it on every build and drafts a release from its folder on a
 version tag; a PC runs it the same way, after configure_env.ps1 or configure_env.sh. With --tag it makes a tag's
-release, as CI does, and refuses one whose firmware does not report the tag's version or whose notes are missing
-(docs/releases/README.md).
+release, as CI does, and refuses one whose firmware does not report the tag's version, whose notes are missing, or
+while docs/releases/next.md still holds items not carried into them (docs/releases/README.md).
 
 The builds, each in build_release/<name>:
   pico2_w, pico_w             the Pico's full installs (the Pico W's slot A), not marked: they boot at once
@@ -51,7 +51,8 @@ BUILDS = {
 
 def build(build_dir, board, flags, build_type):
     """
-    One build, configured afresh so the image's block carries this commit's version (src/boards/common/flash_layout.cmake).
+    One build, configured afresh so the image's block carries this commit's version (src/boards/common/flash_layout.cmake),
+    its cache made anew (--fresh): a switch an earlier configure of the folder set (a test's) is not carried into it.
 
     Args:
         build_dir: its folder.
@@ -59,7 +60,7 @@ def build(build_dir, board, flags, build_type):
         flags: CMake definitions beyond the board and the build type.
         build_type: CMAKE_BUILD_TYPE.
     """
-    subprocess.run(["cmake", "-B", str(build_dir), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={build_type}",
+    subprocess.run(["cmake", "--fresh", "-B", str(build_dir), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={build_type}",
                     f"-DPICO_BOARD={board}", *flags], cwd=REPO, check=True)
     subprocess.run(["cmake", "--build", str(build_dir)], cwd=REPO, check=True)
 
@@ -93,7 +94,8 @@ def idf(arguments, idf_tools):
 def build_esp32(build_dir, board, flags, build_type, idf_tools):
     """
     An ESP32 board's build by ESP-IDF, configured afresh as build_esp32s3_pico.ps1 does: its sdkconfig made again from
-    the board's defaults, which ESP-IDF gives only to options the sdkconfig does not hold yet.
+    the board's defaults, which ESP-IDF gives only to options the sdkconfig does not hold yet, and its CMake cache made
+    anew, so a switch an earlier configure of the folder set (a test's) is not carried into it.
 
     Args:
         build_dir: its folder.
@@ -103,6 +105,7 @@ def build_esp32(build_dir, board, flags, build_type, idf_tools):
         idf_tools: as idf() takes it.
     """
     (build_dir / "sdkconfig").unlink(missing_ok=True)
+    (build_dir / "CMakeCache.txt").unlink(missing_ok=True)
     idf(["-B", str(build_dir), f"-DOT_BOARD={board}", f"-DCMAKE_BUILD_TYPE={build_type}", *flags,
          "reconfigure", "build"], idf_tools)
 
@@ -256,6 +259,8 @@ def main():
         for needed in (RELEASE_NOTES / f"{args.tag}.md", RELEASE_NOTES / f"{args.tag}_note.txt"):
             if not needed.exists():
                 sys.exit(f"{needed.relative_to(REPO)} is missing: a release's notes are written before its tag")
+        if any(line.startswith("- ") for line in (RELEASE_NOTES / "next.md").read_text(encoding="utf-8").splitlines()):
+            sys.exit("docs/releases/next.md still holds items: carry them into the notes and empty its list first")
         if f"v{version}" != args.tag:
             sys.exit(f"the firmware reports {version}, not the tag {args.tag}")
         note = (RELEASE_NOTES / f"{args.tag}_note.txt").read_text(encoding="utf-8").strip()

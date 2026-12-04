@@ -53,6 +53,8 @@ typedef struct {
     const char *help;                       // a sentence the web shows under the lines; NULL: none
     bool out_asks;                          // its way out asks the job's discard question first (a result's always
                                             // does): what the job set is put back on Discard
+    bool out_first;                         // the screen opens it on its way out, not its answer: an answer that
+                                            // stores at once (the check's Swap), as a dialog that loses something
     // An adjust whose figure a client may set at once (the walk's slider, ADR-020 gate 4): its range and the step of
     // a detent, in the figure's unit. range_step 0: none, the turn alone sets it (the cup's fill)
     float range_min;

@@ -231,17 +231,28 @@ async function importSettings() {
         say("Not restored: the file is not a settings file");
         return;
     }
-    const old = data.resources ? null : oldBackupToV1(data.config || {});
+    if (data === null || typeof data !== "object" || (!data.resources && !data.config)) {
+        say("Not restored: the file is not a settings file");
+        return;
+    }
+    const old = data.resources ? null : oldBackupToV1(data.config);
     const left = [];
+    const dropped = [];     // a setting in the file this unit does not have, by its name
     const written = new Set();
     for (const [path, values] of Object.entries(data.resources || old.resources)) {
         const resource = await resourceOf(path);
         if (resource === null) {
-            left.push(path);
+            // Named as the page names it: a part this unit does not carry (a build without the servo gate)
+            const part = SETTINGS_PARTS.find((p) => p.paths.includes(path));
+            left.push(`${part ? part.label : path.replace("/api/v1/", "")}: not on this unit`);
             continue;
         }
         const names = resource.fields.filter((f) => f.access === "read_write").map((f) => f.name);
-        const body = Object.fromEntries(Object.entries(gatePositions(path, values)).filter(([name]) => names.includes(name)));
+        const all = ["saved", ...resource.fields.map((f) => f.name)];    // `saved` is the copy's, never a setting
+        const converted = gatePositions(path, values);
+        dropped.push(...Object.keys(converted).filter((name) => !all.includes(name)).map((name) =>
+            `${resource.label} ${name}`));
+        const body = Object.fromEntries(Object.entries(converted).filter(([name]) => names.includes(name)));
         const reply = await api("PATCH", path, body);
         if (reply.ok) {
             written.add(path);
@@ -250,10 +261,19 @@ async function importSettings() {
         }
     }
     const stored = await api("POST", "/api/v1/settings/save", {});
+    const notes = [];
     if (left.length > 0) {
-        say(`Restored, but for: ${left.join("; ")}`);
+        notes.push(`Not restored: ${left.join("; ")}.`);
+    }
+    if (dropped.length > 0) {
+        notes.push(`Not on this unit, left out: ${dropped.join(", ")}.`);
+    }
+    if (!stored.ok) {
+        say([`Restored, not stored: ${refusalText(stored)}.`, ...notes].join(" "));
+    } else if (notes.length > 0) {
+        say(["Restored and stored, but for what follows.", ...notes].join(" "));
     } else {
-        stored.ok ? say("Restored and stored. Some settings take effect at the next restart.", "good") : refusal(stored, "Restored, not stored");
+        say("Restored and stored. Some settings take effect at the next restart.", "good");
     }
     const currents = old === null ? [] : old.currents.filter(([path]) => written.has(path));
     if (currents.length > 0) {

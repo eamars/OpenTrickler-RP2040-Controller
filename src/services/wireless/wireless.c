@@ -539,8 +539,11 @@ static const wireless_access_point_t *wireless_access_point_of(const char *ssid,
 
 // In the Wi-Fi task: two scans, merged, what was heard before forgotten
 static void wireless_scan_run(void) {
+    // Each taken when it is not held, so one that found no room is asked again at the next scan
     if (wireless_heard == NULL) {
         wireless_heard = pvPortMalloc(WIRELESS_NETWORKS_MAX * sizeof(wireless_network_t));
+    }
+    if (wireless_access_points == NULL) {
         wireless_access_points = pvPortMalloc(WIRELESS_ACCESS_POINTS_MAX * sizeof(wireless_access_point_t));
     }
     if (wireless_heard == NULL || wireless_access_points == NULL) {

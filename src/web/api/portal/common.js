@@ -27,13 +27,16 @@ async function api(method, path, body, limitMs) {
 }
 
 async function apiOnce(method, path, body, limitMs) {
+    // A controller and a timer, not AbortSignal.timeout, which iOS 15 does not have
+    const limit = limitMs ? new AbortController() : null;
+    const timer = limit ? setTimeout(() => limit.abort(), limitMs) : null;
     try {
         const binary = body instanceof Blob || body instanceof ArrayBuffer;
         const response = await fetch(path, {
             method,
             headers: body === undefined ? {} : {"Content-Type": binary ? "application/octet-stream" : "application/json"},
             body: body === undefined ? undefined : (binary ? body : JSON.stringify(body)),
-            signal: limitMs ? AbortSignal.timeout(limitMs) : undefined,
+            signal: limit ? limit.signal : undefined,
         });
         const data = await response.json().catch(() => null);
         setLink(true);
@@ -41,6 +44,8 @@ async function apiOnce(method, path, body, limitMs) {
     } catch (error) {
         setLink(false);
         return {ok: false, status: 0, data: null};
+    } finally {
+        clearTimeout(timer);
     }
 }
 

@@ -296,8 +296,10 @@ function tellStep(step, network) {
 // --- The scale: its make, and a live weight, which shows the scale talks; its port's speed when it does not
 
 async function drawScaleStep(page) {
-    const [settings, resource] = await Promise.all([api("GET", "/api/v1/settings/scale"),
-                                                    resourceOf("/api/v1/settings/scale")]);
+    const [settings, resource, charge] = await Promise.all([api("GET", "/api/v1/settings/scale"),
+                                                            resourceOf("/api/v1/settings/scale"),
+                                                            api("GET", "/api/v1/settings/charge")]);
+    const places = charge.ok && charge.data.decimal_places ? charge.data.decimal_places : 2;
     const fields = resource ? resource.fields : [];
     const makeField = fields.find((f) => f.name === "driver");
     const baudField = fields.find((f) => f.name === "baud");
@@ -313,7 +315,21 @@ async function drawScaleStep(page) {
         await api("POST", "/api/v1/settings/scale/save", {});
         silentFor = 0;
     };
-    const make = makeField ? control("setup-make", makeField, values.driver, (value) => write("driver", value)) : null;
+    // The make, drawn again after each choice so it shows what the unit holds, a refused one too
+    let make = null;
+    const drawMake = () => {
+        const drawn = control("setup-make", makeField, values.driver, async (value) => {
+            await write("driver", value);
+            drawMake();
+        });
+        if (make !== null) {
+            make.replaceWith(drawn);
+        }
+        make = drawn;
+    };
+    if (makeField) {
+        drawMake();
+    }
     const weight = element("p", {class: "setup-weight"}, element("span", {}, "---"));
     // The port's speed, drawn again after each choice so its mark follows what the unit holds
     const baudSlot = element("div");
@@ -329,8 +345,11 @@ async function drawScaleStep(page) {
     let silentFor = 0;
     const read = async () => {
         const reply = await api("GET", "/api/v1/scale");
+        if (pageShown !== "setup" || !weight.isConnected) {
+            return;     // the step left while the read was out: its chain ends here
+        }
         const w = reply.ok ? reply.data.weight : null;
-        weight.firstChild.textContent = w === null ? "---" : w.toFixed(2);
+        weight.firstChild.textContent = w === null ? "---" : w.toFixed(places);
         silentFor = w === null ? silentFor + 1 : 0;
         help.hidden = silentFor < 4;        // about 3 s with no reading before it says so
         setupTimer = setTimeout(read, SETUP_READ_MS);
@@ -376,23 +395,36 @@ async function drawGateStep(page) {
     const values = settings.ok ? settings.data : {};
     const walk = element("button", {class: "ghost", type: "button", disabled: values.enable !== true}, "Set up by watching");
     const check = element("button", {class: "ghost", type: "button", disabled: values.enable !== true}, "Check plugs");
+    // Fitted, drawn again after each choice so it shows what the unit holds, a refused one too
+    let fittedControl = null;
     const write = async (value) => {
         const reply = await api("PATCH", path, {enable: value});
-        if (!reply.ok) {
+        if (reply.ok) {
+            Object.assign(values, reply.data);
+            walk.disabled = check.disabled = values.enable !== true;
+            await api("POST", `${path}/save`, {});
+        } else {
             refusal(reply, "Not set");
-            return;
         }
-        Object.assign(values, reply.data);
-        walk.disabled = check.disabled = values.enable !== true;
-        await api("POST", `${path}/save`, {});
+        drawFitted();
     };
+    const drawFitted = () => {
+        const drawn = control("setup-gate", fitted, values.enable, write);
+        if (fittedControl !== null) {
+            fittedControl.replaceWith(drawn);
+        }
+        fittedControl = drawn;
+    };
+    if (fitted) {
+        drawFitted();
+    }
     walk.onclick = () => startGateWalk("walk", () => followSteps(gateWalkJob(), {owner: page, page: "setup"}));
     check.onclick = () => startGateWalk("check", () => followSteps(gateWalkJob(), {owner: page, page: "setup"}));
     page.replaceChildren(...setupFrame("gate",
         element("div", {class: "setup-body"},
                 element("h2", {}, "Servo gate"),
                 element("div", {class: "field"}, element("label", {for: "setup-gate"}, "Fitted"),
-                        fitted ? control("setup-gate", fitted, values.enable, write) : null,
+                        fittedControl,
                         fitted ? element("p", {class: "field-help"}, fitted.about) : null),
                 element("div", {class: "field"}, element("div", {class: "pair"}, walk, check),
                         element("p", {class: "field-help"},

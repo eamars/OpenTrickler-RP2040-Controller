@@ -223,19 +223,28 @@ static void _isr_on_button_enc_update(unsigned int pin) {
     }
 }
 
-static void _isr_on_button_rst_update(unsigned int pin) {
-    static TickType_t last_call_time = 0;
-    const TickType_t debounce_timeout_ticks = pdMS_TO_TICKS(250);
+// The reset button, debounced as the knob's: both edges read, its state changed only by an edge whose level differs,
+// and not within the debounce time of the last change. A bounce on release, however long the press, is no second Back
+#define RST_SPACING_US 250000u
 
-    // Button debounce
-    TickType_t current_call_time = xTaskGetTickCountFromISR();
-    if ((current_call_time - last_call_time) > debounce_timeout_ticks) {
-        ButtonEncoderEvent_t button_encoder_event = BUTTON_RST_PRESSED;
-        if (encoder_event_queue) {
-            xQueueSendFromISR(encoder_event_queue, &button_encoder_event, NULL);
-        }
+static void _isr_on_button_rst_update(unsigned int pin) {
+    static bool down = false;
+    static uint32_t changed_us = 0;
+    static uint32_t sent_us = 0;
+
+    uint32_t now_us = (uint32_t) chip_time_us();
+    bool pressed = !chip_gpio_get(BUTTON0_RST_PIN);     // pulled up: low while pressed
+    if (pressed == down || now_us - changed_us < KNOB_DEBOUNCE_US) {
+        return;
     }
-    last_call_time = current_call_time;
+    down = pressed;
+    changed_us = now_us;
+    // No second Back within the quarter second every version before left between two: a press that bounces longer
+    // than the debounce time is still one
+    if (pressed && now_us - sent_us >= RST_SPACING_US) {
+        sent_us = now_us;
+        knob_send_from_isr(BUTTON_RST_PRESSED);
+    }
 }
 
 
@@ -300,7 +309,7 @@ void button_init() {
     chip_gpio_on_edges(BUTTON0_ENCODER_PIN2, CHIP_GPIO_EDGE_BOTH, _isr_on_encoder_update);
     // Both edges of the knob's button: down and up (ADR-010, gate 4)
     chip_gpio_on_edges(BUTTON0_ENC_PIN, CHIP_GPIO_EDGE_BOTH, _isr_on_button_enc_update);
-    chip_gpio_on_edges(BUTTON0_RST_PIN, CHIP_GPIO_EDGE_FALL, _isr_on_button_rst_update);
+    chip_gpio_on_edges(BUTTON0_RST_PIN, CHIP_GPIO_EDGE_BOTH, _isr_on_button_rst_update);
 
     printf("done\n");
 }

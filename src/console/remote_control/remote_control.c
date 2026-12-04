@@ -14,6 +14,7 @@
 #include <queue.h>
 
 #include "chip.h"
+#include "rtos_port.h"
 
 #include "remote_control.h"
 #include "system_control.h"
@@ -127,10 +128,11 @@ static bool remote_control_stats(const char *args, char *reply, size_t reply_siz
     // and mean in microseconds, and the heap's least free while a charge ran
     charge_cost_t cost;
     charge_mode_get_cost(&cost);
-    snprintf(reply, reply_size, "@ok stats heap_free=%u heap_min=%u tasks=%u stack_min=\"%s\":%u bad_frames=%lu "
-             "charge_tick_us=%lu/%lu charge_reading_us=%lu/%lu charge_heap_low=%lu charge_fit_late=%lu eeprom_kb=%u",
+    snprintf(reply, reply_size, "@ok stats heap_free=%u heap_min=%u heap_failed=%lu tasks=%u stack_min=\"%s\":%u "
+             "bad_frames=%lu charge_tick_us=%lu/%lu charge_reading_us=%lu/%lu charge_heap_low=%lu charge_fit_late=%lu eeprom_kb=%u",
              (unsigned) xPortGetFreeHeapSize(),
              (unsigned) xPortGetMinimumEverFreeHeapSize(),
+             (unsigned long) rtos_heap_failed(),
              (unsigned) task_count,
              remote_control_task_status[min_idx].pcTaskName,
              (unsigned) remote_control_task_status[min_idx].usStackHighWaterMark,

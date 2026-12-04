@@ -33,7 +33,7 @@ The Pico's own green LED shows the Wi-Fi, which helps on a unit with no screen:
 
    <img src="../resources/connect_to_wireless/setup_joined.png" alt="Joined" width="300">
 
-6. **The scale:** choose its make. Its weight shows live, so you can see that the scale talks to the unit. **The motors:** the page shows whether each driver was found. You can skip either step and come back to it in **Settings**.
+6. **The scale:** choose its make. Its weight shows live, so you can see that the scale talks to the unit. **The motors:** the page shows whether each driver was found. You can skip either step and come back to it in **Settings**. **The servo gate**, a step of its own after the motors: say whether one is **Fitted**, then **Set up** its shutters' ends and speeds by watching it move, or **Check plugs**; both can be done later, in **Settings**.
 
    <img src="../resources/connect_to_wireless/setup_scale.png" alt="The scale" width="300">
 

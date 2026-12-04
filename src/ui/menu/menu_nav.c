@@ -115,7 +115,8 @@ typedef enum {
 typedef struct {
     frame_kind_t kind;
     const menu_page_t *page;            // FRAME_PAGE
-    const menu_row_t *row;              // FRAME_CHOICE, FRAME_EDIT: the row it sets
+    const menu_row_t *row;              // FRAME_CHOICE, FRAME_EDIT: the row it sets. FRAME_PAGE: the row whose
+                                        // number is set in place, while editing
     int8_t focus;                       // a shown row's index; -1 the title, which is Back
     uint8_t digits[MENU_EDIT_DIGITS];   // FRAME_EDIT: most significant first
     uint8_t decimals;
@@ -2166,7 +2167,7 @@ static void steps_step_seen(frame_t *frame, const job_view_t *view) {
     frame->first = 0;
     frame->at_end = false;
     frame->focus = 0;
-    frame->softkey = view->step != NULL && view->step->key != NULL ? 1 : 0;
+    frame->softkey = view->step != NULL && view->step->key != NULL && !view->step->out_first ? 1 : 0;
 }
 
 
@@ -2281,7 +2282,13 @@ static void steps_control_key(frame_t *frame, const job_desc_t *job, const job_s
 static void steps_key(frame_t *frame, const job_desc_t *job, menu_key_t key) {
     job_view_t view;
     job->view(&view);
+    // A key acts on the step that was drawn: a step that came since is taken on and drawn, the key dropped. Back
+    // still acts, as everywhere in a job: it stops it, or asks the discard question
+    bool seen = frame->step_known && frame->step_seen == view.step;
     steps_step_seen(frame, &view);
+    if (!seen && key != MENU_KEY_BACK) {
+        return;
+    }
     const job_step_t *step = view.step;
     if (key == MENU_KEY_BACK) {
         if (frame->editing) {
@@ -2467,6 +2474,7 @@ static void inplace_begin(frame_t *frame, const menu_row_t *row) {
     if (!settings_read_text(row->path, row->name, frame->edit_was, sizeof(frame->edit_was))) {
         return;
     }
+    frame->row = row;           // the row itself, not its place: rows shown or hidden meanwhile move the places
     frame->editing = true;
 }
 
@@ -2477,12 +2485,10 @@ static void inplace_cancel(frame_t *frame) {
         return;
     }
     frame->editing = false;
-    const menu_row_t *rows[MENU_ROWS_MAX];
-    uint8_t shown = shown_rows(frame->page, rows);
-    if (frame->focus < 0 || frame->focus >= shown) {
+    const menu_row_t *row = frame->row;
+    if (row == NULL) {
         return;
     }
-    const menu_row_t *row = rows[frame->focus];
     const char *why = settings_write(row->path, row->name, frame->edit_was);
     if (why != NULL) {
         printf("Menu: %s %s not put back: %s\n", row->path, row->name, why);
@@ -2561,11 +2567,14 @@ static void list_key(frame_t *frame, menu_key_t key, int count) {
     if (frame->kind == FRAME_PAGE && frame->editing) {
         const menu_row_t *rows[MENU_ROWS_MAX];
         uint8_t shown = shown_rows(frame->page, rows);
-        if (frame->focus >= 0 && frame->focus < shown) {
-            inplace_key(frame, rows[frame->focus], key);
+        if (frame->focus >= 0 && frame->focus < shown && rows[frame->focus] == frame->row) {
+            inplace_key(frame, frame->row, key);
             return;
         }
-        frame->editing = false;
+        // The rows moved under it (one shown or hidden by a write elsewhere): its value put back, the key dropped, so
+        // nothing is written into, or done on, the row that took its place
+        inplace_cancel(frame);
+        return;
     }
     switch (key) {
         case MENU_KEY_NEXT:
@@ -2818,13 +2827,17 @@ void menu_nav_job_ended(uint8_t exit_form) {
     while (idx > 0 && frames[idx].kind != FRAME_JOB) {
         idx -= 1;
     }
+    activity_t ended = idx > 0 ? frames[idx].job : ACTIVITY_NONE;
     if (idx > 0) {
         frame_depth = idx;
         screen_version += 1;
     }
     if (exit_form == JOBS_EXIT_MOTOR_FAULT) {
+        // The job refused by its name: a charge's or a purge's stops both, another (the calibration) its own
+        const job_desc_t *job = job_steps_of(ended);
+        bool own = ended != ACTIVITY_CHARGE && ended != ACTIVITY_CLEANUP && job != NULL;
         const char *fault = motors_get_fault();
-        push_message(fault != NULL ? fault : "Motor drivers", "Charge and purge", "cannot start");
+        push_message(fault != NULL ? fault : "Motor drivers", own ? job->title : "Charge and purge", "cannot start");
     }
 }
 
@@ -2957,6 +2970,10 @@ bool menu_nav_goto(const char *id) {
     }
     if (under != NULL) {
         path[depth++] = wanted;
+    }
+    // A number being set in its row is put back as the pages go, as a job's start does: nothing left live, not stored
+    for (int idx = 0; idx < frame_depth; idx += 1) {
+        inplace_cancel(&frames[idx]);
     }
     frame_depth = 0;
     for (int idx = 0; idx < depth; idx += 1) {
