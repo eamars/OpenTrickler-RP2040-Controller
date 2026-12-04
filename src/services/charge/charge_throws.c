@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <FreeRTOS.h>
+#include <task.h>
 
 #include "chip.h"
 #include "rtos_port.h"
@@ -32,9 +33,16 @@ bool charge_throws_ready(void) {
             return false;
         }
         memset(room, 0, sizeof(*room));
-        rtos_critical_enter();
+        // At the start-up, before the scheduler, there is no reader, and FreeRTOS's critical section there would leave
+        // the interrupts off
+        bool tasks_run = xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED;
+        if (tasks_run) {
+            rtos_critical_enter();
+        }
         throws = room;
-        rtos_critical_exit();
+        if (tasks_run) {
+            rtos_critical_exit();
+        }
     }
     return true;
 }
