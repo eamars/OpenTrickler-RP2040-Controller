@@ -1,6 +1,6 @@
 # ADR-023: the LEDs fade from one colour to the next
 
-Status: **Draft** 2026-12-04, at the owner's ask; not approved.
+Status: **Decided** 2026-12-04: approved by the owner the day it was drafted ("Approve, 300 ms"), one 300 ms fade for every change, the charging colour's included.
 
 ## What we want
 
@@ -12,6 +12,7 @@ Status: **Draft** 2026-12-04, at the owner's ask; not approved.
 - 2026-12-04: "similar to the slow transition of dimming of LEDs, can we apply the smooth transition of Neopixel LEDs between colours?"
 - 2026-12-04, on the first proposal (one 300 ms fade for every change): "Most colour transitions are between states during phases of charging, for which shouldn't overlap with the charging time. I'd like you to evaluate a suitable fade time." The evaluation is below, under "What we know"; it recommends 300 ms.
 - 2026-12-04: "Yes, draft it".
+- 2026-12-04, on the draft: "Approve, 300 ms".
 
 ## Why here
 
@@ -65,10 +66,10 @@ A fade of 300 ms ends within the first 7 % of the owner's coarse runs and the fi
 - **The usual proof:** the build of the three boards, then `menu_tour --compare` and `charge_cycle` on the unit on the probe, each `VERDICT PASS`. No menu baseline changes.
 - **The fade by the owner's eye**, at the bench: a simulated charge through each of its changes, the throw's start among them. Passes on the owner's word.
 
-## To settle with the owner
+## Settled with the owner
 
-- **The fade's length:** 300 ms, recommended above. A shorter one (200 ms) shortens the overlap with the pour and still reads as a fade; a longer one (500 ms, the dimming's fade in) is softer and keeps the overlap under a tenth of a real coarse run.
-- **The fade into the charging colour:** faded as the rest (recommended: inside the coarse tube's first moments, its cost above), or painted at once so no fade runs during a pour, at the cost of the one change the person watches being the only one that jumps. Holding the pour back for the fade is not proposed: 300 ms more for every throw.
+- **The fade's length:** 300 ms (2026-12-04: "Approve, 300 ms"). 200 ms would have shortened the overlap with the pour; 500 ms, the dimming's fade in, would have been softer.
+- **The fade into the charging colour is faded as the rest,** inside the coarse tube's first 300 ms, its cost checked as above (the question put with the approval: "one 300 ms fade on every change, the charging colour included"). Painting it at once would have made the one change the person watches the only one that jumps; holding the pour back for the fade would have added 300 ms to every throw.
 
 ## Not in this ADR
 
