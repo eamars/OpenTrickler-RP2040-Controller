@@ -1016,7 +1016,7 @@ static void slot_dispatch(slot_t *slot) {
         }
         else {
             reply.allow[0] = '\0';
-            http_server_reply_error(&reply, 404, "not_found", "no such path on this build");
+            http_server_reply_error(&reply, 404, "not_found", "no such path: GET /api/v1 lists them");
             stats.refused += 1;
         }
         slot_take_reply(slot, &reply);

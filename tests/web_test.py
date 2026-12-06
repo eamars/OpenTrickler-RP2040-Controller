@@ -60,7 +60,7 @@ OFFER = {"version": "2.1.0", "block": "2.1.0", "channel": "stable", "bench": Non
 CHECK_MS = 1500                     # a poll's time, from Check now to what it found
 # The update as a job (ADR-004's times, made shorter: 800 KB came in 14 s, the unit was back about 8 s after the
 # install, a trial that is not kept goes back about 75 s on). Each phase's length, in ms
-JOB_STARTING_MS = 500               # asked, and the menu has not begun it
+JOB_STARTING_MS = 500               # asked, and not begun yet
 JOB_CONNECT_MS = 1500               # a download's DNS, TLS and redirects, before its length is known
 JOB_DOWNLOAD_MS = 6000
 JOB_CHECK_MS = 600                  # the manifest's SHA-256 and the image's seal
@@ -379,7 +379,7 @@ class StandIn:
         if path == LOADS:
             return 200, self.loads()
         if path not in self.replies:
-            return 404, error("not_found", "no such path on this build")
+            return 404, error("not_found", "no such path: GET /api/v1 lists them")
         reply = self.replies[path]
         if path == "/api/v1/network":
             self.join_tick()

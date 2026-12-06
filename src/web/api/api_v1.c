@@ -81,7 +81,7 @@ static void api_v1_get_agent_guide(const http_server_request_t *request, http_se
 static void api_v1_get_display(const http_server_request_t *request, http_server_reply_t *reply) {
     const api_v1_screen_t *screen = api_v1_screen();
     if (screen == NULL) {
-        http_server_reply_error(reply, 404, "not_found", "this build has no screen");
+        http_server_reply_error(reply, 404, "not_found", "this unit has no screen");
         return;
     }
     size_t room;
@@ -96,7 +96,7 @@ static void api_v1_get_display(const http_server_request_t *request, http_server
 static void api_v1_get_display_frame(const http_server_request_t *request, http_server_reply_t *reply) {
     const api_v1_screen_t *screen = api_v1_screen();
     if (screen == NULL) {
-        http_server_reply_error(reply, 404, "not_found", "this build has no screen");
+        http_server_reply_error(reply, 404, "not_found", "this unit has no screen");
         return;
     }
     size_t room;
@@ -399,12 +399,13 @@ static const api_v1_resource_t api_v1_resources[] = {
     {"/api/v1/purge/stop", "[\"POST\"]", "stops the purge, and acknowledges its fault; never fails"},
     {"/api/v1/stop", "[\"POST\"]", "stops whatever job runs; never fails"},
     {"/api/v1/calibration", "[\"GET\"]",
-     "the calibration (ADR-009 step 1): its part and step, what it does, the records it found, and what is kept"},
+     "the calibration: its part and step, what it does, its records (what it measured), and what is kept"},
     {"/api/v1/calibration/view", "[\"GET\"]", "the calibration's step as the screen shows it, in its words"},
     {"/api/v1/calibration/start", "[\"POST\"]", "starts a part of the calibration: cup, scale or powder"},
     {"/api/v1/calibration/answer", "[\"POST\"]", "the person's answer at a step of the calibration"},
-    {"/api/v1/calibration/pour", "[\"POST\"]", "while the cup is filled: the coarse tube turned at least these turns from now"},
-    {"/api/v1/calibration/save", "[\"POST\"]", "keeps and stores the records the calibration found"},
+    {"/api/v1/calibration/pour", "[\"POST\"]",
+     "while the cup is filled: the coarse trickler turned at least these turns from now"},
+    {"/api/v1/calibration/save", "[\"POST\"]", "keeps and stores the calibration's records, what it measured"},
     {"/api/v1/calibration/stop", "[\"POST\"]", "stops the calibration, discarding what it found; never fails"},
     {"/api/v1/agent/hello", "[\"POST\"]",
      "for agents: say hello, and the screen shows who is watching for 2 s; never over a charge"},
@@ -415,11 +416,12 @@ static const api_v1_resource_t api_v1_resources[] = {
      "the client's Last-Event-ID or ?after=N, nothing missed), then the state (the job, the charge with its weight, "
      "the purge), then each event with its id, and the state again as it changes and after 15 s quiet. At most "
      "3 at once: 503 then, with Retry-After"},
-    {"/api/v1/scale", "[\"GET\"]", "the scale: its weight, the driver that runs, its rhythm"},
+    {"/api/v1/scale", "[\"GET\"]", "the scale: its weight, the driver that runs, how often it sends"},
     {"/api/v1/scale/zero", "[\"POST\"]", "asks the scale to zero, where it may: see the guide"},
     {"/api/v1/gate", "[\"GET\",\"PATCH\"]", "the servo gate: its state and ratio; a PATCH moves it", gate_present},
     {"/api/v1/gate/walk", "[\"GET\"]",
-     "the gate set up by watching it (ADR-020): its step, each shutter's position, the try's round", gate_present},
+     "the gate set up by watching it: its step, each shutter's position, and while its speeds are tried, "
+     "which try of how many", gate_present},
     {"/api/v1/gate/walk/view", "[\"GET\"]", "its step as the screen shows it, in its words", gate_present},
     {"/api/v1/gate/walk/start", "[\"POST\"]", "starts it: the servos let go, the gate set half open by hand",
      gate_present},
@@ -446,9 +448,12 @@ static const api_v1_resource_t api_v1_resources[] = {
     {"/api/v1/setup/done", "[\"POST\"]",
      "the set-up finished or skipped: remembered; joined, the hotspot stops a moment after the reply"},
     {"/api/v1/update", "[\"GET\"]",
-     "the firmware update (ADR-004): its state, the image running and its slot, the image this unit takes, the last"},
+     "the firmware update: its state; the image running, its slot and its block (the version an update is compared "
+     "by); takes, the update image this unit takes, by its board and slot; the last update's end; the poll and "
+     "the release found, its bench a local update server's address (null: the stored source)"},
     {"/api/v1/update/start", "[\"POST\"]",
-     "starts an update: the menu takes it, then the image is PUT, or the job downloads the release found"},
+     "starts an update: the unit takes it and its screen shows it, then the image is PUT, or the job downloads the "
+     "release found"},
     {"/api/v1/update/check", "[\"POST\"]", "polls the update's source now for a newer release"},
     {"/api/v1/update/image", "[\"PUT\"]", "the update image, as application/octet-stream, into the free slot"},
     {"/api/v1/update/install", "[\"POST\"]", "restarts into a trial of the image received"},

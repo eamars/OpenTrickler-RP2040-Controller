@@ -166,7 +166,7 @@ static update_refusal_t update_check_first(const update_slots_image_t *image) {
         return update_refuse("wrong_chip", "an image for the other chip: the other board's");
     }
     if (!image->trial) {
-        return update_refuse("not_an_update", "not an update image: it carries no try-before-you-buy mark");
+        return update_refuse("not_an_update", "not an update image: send the release's update image");
     }
     if (image->version <= update_running_version()) {
         return update_refuse("not_newer", "not newer than the image running");
@@ -429,7 +429,7 @@ void update_init(void) {
     update_slots_known = update_slots_read(&update_slots);
     printf("Update: running slot %c, version %s (block %d.%d)%s\n", update_slot_name(update_slots.running),
            version_string, (int) (update_running_version() >> 16), (int) (update_running_version() & 0xffffu),
-           update_slots.on_trial ? ", on trial: it confirms itself once the unit is on its network" : "");
+           update_slots.on_trial ? ", on trial: it confirms itself once the unit rejoins its Wi-Fi network" : "");
     update_read_note();
     if (!update_slots.on_trial) {
         return;
