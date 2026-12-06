@@ -181,7 +181,7 @@ void set_scale_baudrate(scale_baudrate_t baudrate) {
 const char * get_scale_driver_string() {
     const char * scale_driver_string = NULL;
     if (!scale_reads()) {
-        return "none: the stored make is not in this build";
+        return "none: this firmware cannot read the stored make";
     }
 
     switch (scale_running_driver) {

@@ -170,7 +170,8 @@ static void api_busy(http_server_reply_t *reply, const char *message) {
 
 // A start that needs the scale, with no make in the build for the stored one (ADR-006, gate 9)
 static void api_no_scale(http_server_reply_t *reply) {
-    api_error(reply, 409, "no_scale", NULL, "the stored make of scale is not in this build: no scale reads", NULL);
+    api_error(reply, 409, "no_scale", NULL,
+              "this firmware cannot read the stored make of scale: choose one in settings/scale", NULL);
 }
 
 // A start, or a factory reset, with the settings' EEPROM not answering (ADR-017, gate 1)
@@ -1814,7 +1815,8 @@ static void api_v1_update_start(const http_server_request_t *request, http_serve
             break;
         case UPDATE_START_ON_TRIAL:
             api_error(reply, 409, "busy", NULL,
-                      "the image running is on trial: an update waits until it is confirmed on its network", NULL);
+                      "the image running is on trial: an update waits until it is confirmed, once it rejoins its "
+                      "Wi-Fi network", NULL);
             break;
         case UPDATE_START_BUSY:
         default:
@@ -2009,7 +2011,7 @@ static void api_v1_agent_hello(const http_server_request_t *request, http_server
     bool flash = false;
     const api_v1_screen_t *screen = api_v1_screen();
     if (screen == NULL || !screen->hello(name, &flash)) {
-        api_busy(reply, screen == NULL ? "this build has no screen" : "a charge has the screen");
+        api_busy(reply, screen == NULL ? "this unit has no screen" : "a charge has the screen");
         return;
     }
     size_t room;
@@ -2455,15 +2457,15 @@ _Static_assert(CHARGE_PROFILE_COUNT == 8, "the schema below gives the charge pro
     "Written into the chosen charge profile\"}]"
 
 static const char *const api_v1_schema_actions[] = {
-    "{\"method\":\"POST\",\"path\":\"/api/v1/agent/hello\",\"fields\":[{\"name\":\"name\",\"type\":\"string\",\"min_length\":1,\"max_length\":16,\"about\":\"who you are, printable ASCII; without it, Claude-chan\"}],\"refused_while\":\"a_charge_runs\",\"kind\":\"agent\",\"about\":\"an agent says hello: the screen shows Claude-chan rising at its bottom right, a bubble over her saying '<name> is watching ya!', for 2 s. 409 busy while a charge runs: its screen is never covered. It changes nothing else; send it only when no person reads the screen for a test\",\"example\":{\"name\":\"Claude\"}}",
+    "{\"method\":\"POST\",\"path\":\"/api/v1/agent/hello\",\"fields\":[{\"name\":\"name\",\"type\":\"string\",\"min_length\":1,\"max_length\":16,\"about\":\"who you are, printable ASCII; without it, Claude-chan\"}],\"refused_while\":\"a_charge_runs\",\"kind\":\"agent\",\"about\":\"an agent says hello: the screen shows Claude-chan rising at its bottom right, a bubble over her saying '<name> is watching ya!', for 2 s. 409 busy while a charge runs: its screen is never covered. It changes nothing else\",\"example\":{\"name\":\"Claude\"}}",
     "{\"method\":\"PATCH\",\"path\":\"/api/v1/charge\"," API_V1_SCHEMA_CHARGE_FIELDS ",\"refused_while\":\"in_throw\","
     "\"about\":\"what the next throw uses, any of the fields: the charge profile chosen, and the chosen one's "
     "target and powder, which the menu shows. Live: POST /api/v1/charge_profiles/save stores them\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/charge/start\"," API_V1_SCHEMA_CHARGE_FIELDS ","
     "\"refused_while\":\"a_job_runs\",\"about\":\"starts a charge (202); a charge profile given is chosen, and a "
     "target or a powder profile written into it, only if the start is taken. 409 busy also while a person has a "
-    "screen open at the unit; 409 driver_fault; 409 no_scale when the stored make of scale is not in this build; 409 "
-    "no_storage when the settings' EEPROM does not answer; 400 no_target when the charge profile has none\","
+    "screen open at the unit; 409 driver_fault; 409 no_scale when this firmware cannot read the stored make of "
+    "scale; 409 no_storage when the settings' EEPROM does not answer; 400 no_target when the charge profile has none\","
     "\"example\":{\"target\":30}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/charge/stop\",\"fields\":[],\"refused_while\":\"never\","
     "\"about\":\"stops the charge (202), or 200 with nothing to stop; it acknowledges the charge's fault\"}",
@@ -2487,9 +2489,9 @@ static const char *const api_v1_schema_actions[] = {
     "{\"name\":\"profile\",\"type\":"
     "\"integer\",\"about\":\"a powder's part: the profile calibrated, the powder in the hopper; without it, the one "
     "the charge uses\"}],\"refused_while\":\"a_job_runs\",\"about\":\"starts a part of the calibration (202), the "
-    "empty cup on the scale first. 409 busy, 409 driver_fault, 409 no_scale (the stored make of scale is not in "
-    "this build), 409 no_storage (the settings' EEPROM does not answer). The scale's and a powder's parts turn the "
-    "tubes\","
+    "empty cup on the scale first. 409 busy, 409 driver_fault, 409 no_scale (this firmware cannot read the stored "
+    "make of scale), 409 no_storage (the settings' EEPROM does not answer). The scale's and a powder's parts turn the "
+    "tricklers\","
     "\"example\":{\"part\":\"powder\",\"profile\":2}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/answer\",\"fields\":[{\"name\":\"answer\","
     "\"type\":\"choice\",\"choices\":["
@@ -2501,7 +2503,7 @@ static const char *const api_v1_schema_actions[] = {
     "\"example\":{\"answer\":\"next\"}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/calibration/pour\",\"fields\":[{\"name\":\"turns\","
     "\"type\":\"number\",\"unit\":\"turns\",\"min\":-0.5,\"max\":0.5,\"required\":true}],\"refused_while\":"
-    "\"never\",\"about\":\"while the cup is filled, the coarse tube turned at least these turns from now, back "
+    "\"never\",\"about\":\"while the cup is filled, the coarse trickler turned at least these turns from now, back "
     "below 0: a turn under way the same way is extended to them, never added to, so it stops within half a turn of "
     "the last ask (the knob's detent is a quarter turn, right forward and left back); 409 not_filling at another "
     "step\",\"example\":{\"turns\":0.5}}",
@@ -2546,7 +2548,7 @@ static const char *const api_v1_schema_actions[] = {
     "{\"method\":\"POST\",\"path\":\"/api/v1/update/start\",\"fields\":[{\"name\":\"download\","
     "\"type\":\"boolean\",\"about\":\"true: the job fetches the release the poll found itself (found in GET "
     "/api/v1/update), checks it and installs it, as the offer's Install at the screen does\"}],"
-    "\"refused_while\":\"a_job_runs\",\"about\":\"starts a firmware update (202): the menu takes it and it holds the "
+    "\"refused_while\":\"a_job_runs\",\"about\":\"starts a firmware update (202): the unit takes it and it holds the "
     "screen; then PUT the image, unless it downloads. 409 busy also while a person has a screen open at the unit or a "
     "poll runs; 409 not_found for a download with nothing found\",\"example\":{\"download\":true}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/update/check\",\"fields\":[],\"refused_while\":\"never\","
@@ -2559,8 +2561,8 @@ static const char *const api_v1_schema_actions[] = {
     "400 not_an_image, wrong_chip, wrong_board, not_an_update, not_newer, wrong_slot or hash_mismatch, which end the "
     "job with nothing installed\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/update/install\",\"fields\":[],\"refused_while\":\"never\","
-    "\"about\":\"restarts into a trial of the image (202); the unit comes back on it, confirmed once on its network, "
-    "or on the one before. 409 not_ready unless ready\"}",
+    "\"about\":\"restarts into a trial of the image (202); the unit comes back on it, confirmed once it "
+    "rejoins its Wi-Fi network, or on the one before. 409 not_ready unless ready\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/update/stop\",\"fields\":[],\"refused_while\":\"never\","
     "\"about\":\"stops the update (202), or 200 with nothing to stop; the image written is never booted\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/system/restart\",\"fields\":[],\"refused_while\":\"a_job_runs\","
@@ -2824,7 +2826,7 @@ static const char *const api_v1_schema_gate_actions[] = {
     "up\"}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/start\",\"fields\":[{\"name\":\"part\",\"type\":"
     "\"choice\",\"choices\":[{\"value\":\"walk\"},{\"value\":\"check\"}],\"required\":false}],"
-    "\"refused_while\":\"a_job_runs\",\"kind\":\"job\",\"about\":\"sets the gate up by watching it (ADR-020): "
+    "\"refused_while\":\"a_job_runs\",\"kind\":\"job\",\"about\":\"sets the gate up by watching it: "
     "walk, the four ends and the speeds; check, whether the plugs match the ends stored. The servos let go first; 409 "
     "gate_disabled while it is not fitted\",\"example\":{\"part\":\"walk\"}}",
     "{\"method\":\"POST\",\"path\":\"/api/v1/gate/walk/answer\",\"fields\":[{\"name\":\"answer\",\"type\":"
@@ -2858,12 +2860,10 @@ static const char *const api_v1_schema_gate_states[] = {
 
 
 static const char *const api_v1_schema_states[] = {
-    "\"activity\":[{\"value\":\"none\",\"about\":\"no job: the menu's forms\"},{\"value\":\"charge\"},"
-    "{\"value\":\"purge\"},{\"value\":\"view\",\"about\":\"never reported since ADR-010 (a job takes the screen "
-    "from any page); kept as a name of v1\"},{\"value\":\"update\","
-    "\"about\":\"a firmware update (ADR-004)\"},{\"value\":\"calibration\",\"about\":\"a part of the "
-    "calibration (ADR-009)\"},{\"value\":\"gate_walk\",\"about\":\"the servo gate set up by watching it "
-    "(ADR-020)\"}]",
+    "\"activity\":[{\"value\":\"none\",\"about\":\"no job runs\"},{\"value\":\"charge\"},"
+    "{\"value\":\"purge\"},{\"value\":\"view\",\"about\":\"never reported by this firmware\"},{\"value\":\"update\","
+    "\"about\":\"a firmware update\"},{\"value\":\"calibration\",\"about\":\"a part of the "
+    "calibration\"},{\"value\":\"gate_walk\",\"about\":\"the servo gate set up by watching it\"}]",
     "\"calibration\":[{\"value\":\"cup_on\",\"about\":\"the empty cup to be put on the scale: answer "
     "next\"},{\"value\":\"zeroing\"},{\"value\":\"fill\",\"about\":\"the cup filled a pour at a time (POST pour; "
     "the knob at the unit): answer full\"},{\"value\":\"keep\",\"about\":\"the capacity found: answer keep\"},"
@@ -2872,18 +2872,18 @@ static const char *const api_v1_schema_states[] = {
     "back, answer go_on\"},{\"value\":\"result\",\"about\":\"the records found: save, or stop to "
     "discard\"},{\"value\":\"failed\",\"about\":\"what failed, in failure: answer done; nothing is "
     "retried\"}]",
-    "\"update\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and the menu has not begun it "
-    "yet\"},{\"value\":\"receiving\",\"about\":\"the image is taken into the free slot\"},{\"value\":\"checking\",\"about\":\"all of the image in: its SHA-256, its board and its seal checked\"},{\"value\":\"ready\","
+    "\"update\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and not begun "
+    "yet\"},{\"value\":\"receiving\",\"about\":\"the image is taken into the free slot\"},{\"value\":\"checking\",\"about\":\"all of the image in: its slot, its board and the SHA-256 it carries checked\"},{\"value\":\"ready\","
     "\"about\":\"the image is whole and checked: install, or stop\"},{\"value\":\"installing\",\"about\":\"the "
     "restart into its trial is under way\"},{\"value\":\"ending\",\"about\":\"ended: the screen is given back, "
     "and a start is taken again once it is idle\"}]",
-    "\"charge\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and the menu has not begun it "
+    "\"charge\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and not begun "
     "yet\"},{\"value\":\"zeroing\",\"about\":\"a throw waits for the scale to read zero, steady\"},"
     "{\"value\":\"charging\",\"about\":\"a throw pours to the target\"},{\"value\":\"waiting_for_cup_removal\","
     "\"about\":\"the throw's verdict is given: the cup is to be lifted\"},{\"value\":\"waiting_for_cup_return\","
     "\"about\":\"the cup is away; the next throw begins when it is back\"},{\"value\":\"fault\",\"about\":\"the "
     "charge ended on a fault (last.reason) and waits for a stop or a press to acknowledge it\"}]",
-    "\"purge\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and the menu has not begun it "
+    "\"purge\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and not begun "
     "yet\"},{\"value\":\"running\"},{\"value\":\"fault\",\"about\":\"ended on a driver's fault, waiting for a stop or "
     "a press\"}]",
     "\"driver\":[{\"value\":\"ok\"},{\"value\":\"absent\",\"about\":\"the driver does not answer on its serial "
@@ -2908,7 +2908,7 @@ static const char *const api_v1_schema_events[] = {
     "\"about\":\"the verdict; result: good, under, over\"}",
     "{\"source\":\"throw\",\"kind\":\"ended\",\"carries\":[\"throw\",\"reason\",\"motor\",\"fault\"],\"about\":\"a "
     "throw cut short; reason: stopped, scale_no_reading, scale_unsteady, scale_unreliable, driver_fault, fault (the "
-    "fine tube starved of powder, or no memory for the throw); motor and fault only with driver_fault\"}",
+    "fine trickler starved of powder, or no memory for the throw); motor and fault only with driver_fault\"}",
     "{\"source\":\"purge\",\"kind\":\"started\",\"carries\":[\"by\"]}",
     "{\"source\":\"purge\",\"kind\":\"stopped\",\"carries\":[\"by\",\"reason\"],\"about\":\"reason: stopped, time "
     "(its time ran out: by the unit), fault\"}",
@@ -2923,7 +2923,7 @@ static const char *const api_v1_schema_events[] = {
     "{\"source\":\"calibration\",\"kind\":\"stopped\",\"carries\":[\"part\",\"by\",\"reason\"],"
     "\"about\":\"reason: finished, stopped, failed, fault\"}",
     "{\"source\":\"gate_walk\",\"kind\":\"started\",\"carries\":[\"part\",\"by\"],\"about\":\"the gate set up by "
-    "watching it (ADR-020), where the build carries a gate\"}",
+    "watching it, on a unit with a servo gate\"}",
     "{\"source\":\"gate_walk\",\"kind\":\"stored\",\"carries\":[\"part\"],\"about\":\"settings/gate stored at the walk's "
     "Save, or the ends swapped at the check's Swap\"}",
     "{\"source\":\"gate_walk\",\"kind\":\"stopped\",\"carries\":[\"part\",\"by\",\"reason\"],\"about\":\"reason: "
@@ -2942,7 +2942,8 @@ static const char *const api_v1_schema_events[] = {
     "checked\"}",
     "{\"source\":\"update\",\"kind\":\"installing\",\"carries\":[\"version\"]}",
     "{\"source\":\"update\",\"kind\":\"confirmed\",\"carries\":[\"version\",\"reset\"],\"about\":\"after the restart, "
-    "the image tried confirmed itself once on its network; reset: the settings it reset to their defaults, by name\"}",
+    "the image tried confirmed itself once it rejoined its Wi-Fi network; reset: the settings it reset to their "
+    "defaults, by name\"}",
     "{\"source\":\"update\",\"kind\":\"back\",\"carries\":[\"version\",\"reason\"],\"about\":\"after the restart, the "
     "image tried was left, and the one before runs; reason: did_not_start, no_network, not_confirmed, power_cut\"}",
     "{\"source\":\"update\",\"kind\":\"found\",\"carries\":[\"version\"],\"about\":\"the poll found a newer release, "
@@ -2974,11 +2975,11 @@ static const char *const api_v1_schema_throw[] = {
     "{\"name\":\"reason\",\"about\":\"finished, or why it ended short: as the throw's ended event\"}",
     "{\"name\":\"weight\",\"about\":\"the verdict's; ended short, the reading at its end\"}",
     "{\"name\":\"elapsed_s\",\"about\":\"the whole pour, from its start after the zero\"}",
-    "{\"name\":\"coarse_s\",\"about\":\"from the pour's start to the coarse tube's stop\"}",
-    "{\"name\":\"fine_s\",\"about\":\"the fine tube's part: from the coarse tube's stop to the fine stop\"}",
-    "{\"name\":\"coarse_stop\",\"about\":\"at the coarse tube's stop: weight, the reading; rps, its speed just "
+    "{\"name\":\"coarse_s\",\"about\":\"from the pour's start to the coarse trickler's stop\"}",
+    "{\"name\":\"fine_s\",\"about\":\"the fine trickler's part: from the coarse trickler's stop to the fine stop\"}",
+    "{\"name\":\"coarse_stop\",\"about\":\"at the coarse trickler's stop: weight, the reading; rps, its speed just "
     "before\"}",
-    "{\"name\":\"fine_stop\",\"about\":\"at the fine stop: weight, the reading; rps, the fine tube's speed just "
+    "{\"name\":\"fine_stop\",\"about\":\"at the fine stop: weight, the reading; rps, the fine trickler's speed just "
     "before\"}",
     "{\"name\":\"fall\",\"about\":\"weight less fine_stop's reading: what landed after the fine stop\"}",
     "{\"name\":\"pauses\",\"about\":\"for want of readings\"}",
