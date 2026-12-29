@@ -1,6 +1,6 @@
 # ADR-025: the cup asked for once the throw is judged, and a backlight that follows the status
 
-Status: **Draft** 2026-12-29, being discussed, not approved. Read in the code at `8b5b132b` (main); part A's faults shown on the ESP32-S3-Pico the same day ("What we know").
+Status: **Open** 2026-12-29: built on `adr025_gate1` and proven on the ESP32-S3-Pico the day it was drafted ([progress](progress.md)). Left: the owner's look at the backlight, the last section here. Read in the code at `8b5b132b` (main) before it was built; part A's faults shown on v2.1.3 on that unit ("What we know").
 
 ## What we want
 
@@ -13,6 +13,8 @@ Status: **Draft** 2026-12-29, being discussed, not approved. Read in the code at
 - 2026-12-29, on a fix first proposed with a new state: "For A, do we need to implement additional state? Or latch in the trickling state longer?" The answer, taken here: the trickling state held longer, no new state.
 - 2026-12-29: "Please draft the new ADR to include the A and B."
 - 2026-12-29, on the draft's three questions: "No I will only lift the cup when "lift the cup" command is issued."; "Yes, technically waiting for stability is still under the charging state."; "Yes I can do it later." (below, "Settled with the owner").
+- 2026-12-29, taken as the approval to build: "Just be aware I will not put any powder in the hopper so you should utilize the simulated scale during the development." And: "The early lift should be made similar to the v1.x firmware, that lift the cup command is issued only if the charge cycle is complete and the conclusion is drawn." That is part A. (v1.21 itself wrote "Remove Cup" a second before its verdict: "What we know".)
+- 2026-12-29: "I will go out for a while, and I want you to leave my vision check part at the end of the ADR as the final check, as the rest of your work can be handled by yourself."
 
 ## The issue
 
@@ -80,7 +82,7 @@ That unit's calibration gives 971 + 550 ms = 1.52 s, which the figures match wit
 ### A. The verdict, then the cup
 
 - **The wait and the verdict move to the end of `charge_mode_wait_for_complete()`**, after the gate's close and the precharge. The state stays `charging` until the verdict is given.
-- **The order at the verdict:** the LEDs' colour; the result kept (`last`) and the throw's record closed; the state set to `CHARGE_MODE_WAIT_FOR_CUP_REMOVAL`; then the `throw finished` event and the throw's end; then the controller and the tuner given the weight. Whoever reads "lift the cup", or is woken by the event, finds this throw's result. The web's wrong verdict goes with it, the page unchanged.
+- **The order at the verdict:** the LEDs' colour; the result kept (`last`) and the throw's record closed; the throw's end; the state set to `CHARGE_MODE_WAIT_FOR_CUP_REMOVAL`; then the `throw finished` event; then the controller and the tuner given the weight. (As built: the draft had the throw end after the state, which would have let a client read "lift the cup" with `in_throw` still true.) Whoever reads "lift the cup", or is woken by the event, finds this throw's result. The web's wrong verdict goes with it, the page unchanged.
 - **The wait is a loop, not one delay:** every 20 ms it reads a stop and a driver's fault, as the pour does. A stop asked in it ends the throw at once as `stopped`, with no verdict; today the verdict is given first, at the wait's end. The precharge before it is not changed (ADR-022: RST is not read meanwhile).
 - **How long the wait is does not change,** nor how the weight is judged.
 - **`charge_mode_wait_for_cup_removal()`** only waits for the cup.
@@ -102,7 +104,7 @@ Each 2026-12-29, on the draft:
 
 1. **A cup lifted before it is asked for is not handled.** The person lifts the cup when the unit says so, and from this gate on it says so only once the throw is judged. A cup lifted earlier all the same is judged as today, "under". An end of its own for such a throw (`cup_lifted`, kept from the tuner) was proposed and not taken.
 2. **The screen and the web say "Charging" during the wait:** waiting for the scale to settle is part of charging. No word of its own.
-3. **Whether the status's colours read well as a backlight** (by default blue, yellow, green and red) is judged by the owner's eye on the build, before the gate closes. If one does not, the switch's line in the settings says to pick a lighter colour; the defaults are not changed, as they are stored on every unit.
+3. **Whether the status's colours read well as a backlight** (by default blue, yellow, green and red) is judged by the owner's eye, as the ADR's last check ("The final check", below).
 
 ## How the unit shows it works
 
@@ -111,8 +113,9 @@ One unit is enough (the application layer), whichever has its real scale sending
 - **On the PC:** the build of the three boards; `host_test.py` with the charge record of v1.21 (52 bytes), of v2.0.x (80) and of v2.1.x (84), each read with every field kept and the switch off, stored at 88; `release_records.py --elf`; `module_graph.py`.
 - **A, the table above again** (`logs/adr025/follow.py`): `waiting_for_cup_removal` never read with `in_throw` true, nor with `last.throw` other than `throw`; `charging` held for the wait; `elapsed_s` standing still in it.
 - **A, a stop in the wait:** with `settle_ms` at 6,500, a stop asked over the API in the wait. The unit is idle within half a second, the throw ended `stopped` (v2.1.3: 7.4 s, "under").
-- **B:** a simulated charge with the switch off, then on: the backlight in the LEDs' colour through each status, its own colour back at the charge's end. By the owner's eye, with 3 above.
+- **B:** a simulated charge with the switch off, then on: the colours sent to the LEDs, read from a test build's log. How they look is the final check.
 - **The usual proof:** `menu_tour --compare` (no picture changes), `charge_cycle`, `settings_roundtrip`, `api_check`, each `VERDICT PASS`.
+- **A, a driver's fault in the wait** (added as it was built): `tmc fine fault hot` in a lengthened wait. The throw ends `driver_fault`, with no verdict.
 
 ## Not in this ADR
 
@@ -120,3 +123,26 @@ One unit is enough (the application layer), whichever has its real scale sending
 - A settle time for each scale: the scale's calibration is stored once, and is run again when the scale is changed.
 - The precharge's own wait, in which RST is not read.
 - **A streaming scale that goes silent while the unit is idle keeps its last weight on show.** Met while this was drafted: the ESP32's A&D was switched off (the owner), and the unit still gave 0.00, so the bench tool's check of the cup passed on an old reading and a run turned the motors. To be looked at on its own.
+
+## The final check: the owner's eye on the backlight
+
+Everything else is proven ([progress](progress.md)). What is left is whether the display reads well with its backlight in the status's colours. The ESP32-S3-Pico (192.168.2.104) runs the build, its switch off as stored.
+
+1. The hopper empty, the A&D on, a cup or nothing on it. The motors turn; the scale is simulated.
+2. In a terminal at the repository's root, standing where you can see the display:
+
+   ```powershell
+   venv\Scripts\python tools\remote_control\rc_run.py --board esp32s3_pico --mac D0:CF:13:51:18:A4 --most-pour 60 send "setting settings/charge auto_tune=false backlight_follows_status=true" "sim on" "charge 10" "pause 21" "charge stop" "pause 2" "setting settings/charge colour_good=#ff0000" "charge 10" "pause 21" "charge stop" "pause 2" "sim off" "pause 1" "setting settings/charge revert" "setting charge_profiles/0 revert"
+   ```
+
+   It takes some 50 s, stores nothing, and puts the unit's settings back at its end.
+3. What to see on the backlight, the same as the knob's LEDs:
+
+   | Charge | Waiting for zero | Pouring and settling | "Lift the cup" | The cup away | After the stop |
+   |---|---|---|---|---|---|
+   | first | blue | yellow, some 11 s | green, some 5 s | blue | white |
+   | second (its "good" colour set to red, to show the "over" one) | blue | yellow | red | blue | white |
+
+4. The question: can you read the screen in each of the four? If one is hard to read, say which. The defaults are not changed for it, as every unit has its colours stored; the switch's line in the settings already says to choose a lighter one.
+
+"It reads well" closes the ADR: Built, here and in the index, before its PR.
