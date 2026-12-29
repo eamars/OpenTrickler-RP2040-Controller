@@ -1,0 +1,1 @@
+On the ESP32-S3-Pico, a setting's save could be refused, most often just after a start or an update ("Charge: not stored by the update"). This is fixed. No setting was lost by it. On a Pico W or a Pico 2 W nothing changes from v2.1.4. Your settings are kept.
