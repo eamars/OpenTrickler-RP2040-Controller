@@ -1674,7 +1674,7 @@
       "access": "read_write",
       "applies": "now",
       "refused_while": "in_throw",
-      "about": "The LEDs' colour after a throw under the target"
+      "about": "The LEDs' colour while a throw pours, and after one under the target"
      },
      {
       "name": "colour_over",
@@ -1695,6 +1695,16 @@
       "applies": "now",
       "refused_while": "in_throw",
       "about": "The LEDs' colour while the unit waits for the cup"
+     },
+     {
+      "name": "backlight_follows_status",
+      "label": "Backlight follows status",
+      "group": "Colours",
+      "type": "boolean",
+      "access": "read_write",
+      "applies": "the next change of status",
+      "refused_while": "in_throw",
+      "about": "Through a charge the display's backlight takes the LEDs' colour, to be seen from across the bench; off, it keeps its own. Where the screen is hard to read in a colour, choose a lighter one"
      },
      {
       "name": "cup_capacity",
@@ -2809,7 +2819,7 @@
     },
     {
      "value": "charging",
-     "about": "a throw pours to the target"
+     "about": "a throw pours to the target, and settles for its verdict"
     },
     {
      "value": "waiting_for_cup_removal",
@@ -3369,6 +3379,7 @@
     "colour_under": "#ffff00",
     "colour_over": "#ff0000",
     "colour_not_ready": "#0000ff",
+    "backlight_follows_status": false,
     "cup_capacity": null,
     "auto_tune": false,
     "forecast": false
@@ -3901,6 +3912,7 @@
   "colour_under": "#ffff00",
   "colour_over": "#ff0000",
   "colour_not_ready": "#0000ff",
+  "backlight_follows_status": false,
   "cup_capacity": null,
   "auto_tune": false,
   "forecast": false

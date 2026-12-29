@@ -86,7 +86,7 @@ static const setting_field_t charge_fields[] = {
      .about = "The LEDs' colour after a throw within the fine stop threshold",
      .type = SETTING_COLOUR, CHARGE_FIELD(neopixel_normal_charge_colour), .applies = "now"},
     {.name = "colour_under", .label = "Under", .group = "Colours",
-     .about = "The LEDs' colour after a throw under the target",
+     .about = "The LEDs' colour while a throw pours, and after one under the target",
      .type = SETTING_COLOUR, CHARGE_FIELD(neopixel_under_charge_colour), .applies = "now"},
     {.name = "colour_over", .label = "Over", .group = "Colours",
      .about = "The LEDs' colour after a throw over the target",
@@ -94,6 +94,11 @@ static const setting_field_t charge_fields[] = {
     {.name = "colour_not_ready", .label = "Not ready", .group = "Colours",
      .about = "The LEDs' colour while the unit waits for the cup",
      .type = SETTING_COLOUR, CHARGE_FIELD(neopixel_not_ready_colour), .applies = "now"},
+    // ADR-025, from issue #170
+    {.name = "backlight_follows_status", .label = "Backlight follows status", .group = "Colours",
+     .about = "Through a charge the display's backlight takes the LEDs' colour, to be seen from across the bench; off, it "
+              "keeps its own. Where the screen is hard to read in a colour, choose a lighter one",
+     .type = SETTING_BOOLEAN, CHARGE_FIELD(backlight_follows_status), .applies = "the next change of status"},
     // ADR-009 step 1: the calibration's cup, item 1 (item 2, cup_weight, is no setting: the record keeps it unused)
     {.name = "cup_capacity", .label = "Cup capacity", .group = "Calibration",
      .about = "How much the cup holds, filled and kept by the calibration: no pour of a calibration passes it; null, "

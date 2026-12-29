@@ -215,6 +215,7 @@ static void charge_record(void) {
     defaults.auto_tune = false;
     defaults.forecast = false;
     defaults.precharge_delay_ms = 500;
+    defaults.backlight_follows_status = false;
 
     // v1.21's record as its own build laid it out, each field a value of its own
     uint8_t v121[52];
@@ -248,7 +249,7 @@ static void charge_record(void) {
           "v1.21's charge record: every field it had read from its own place");
     check(!charge.coarse_stop_backoff_enable && charge.coarse_stop_backoff_turns == 0.25f &&
           charge.coarse_stop_backoff_speed_rps == 1.0f && charge.cup_capacity == -1.0f && charge.cup_weight == -1.0f &&
-          !charge.auto_tune && !charge.forecast && charge.precharge_delay_ms == 500,
+          !charge.auto_tune && !charge.forecast && charge.precharge_delay_ms == 500 && !charge.backlight_follows_status,
           "the fields v2 added at their defaults: the new features off, the precharge's wait 500 ms");
     static eeprom_charge_mode_data_t back;
     check(config_read_stored(CHARGE_ADDR, &back, sizeof(back)) && memcmp(&back, &charge, sizeof(back)) == 0,
@@ -277,10 +278,29 @@ static void charge_record(void) {
     fake_eeprom_erase();
     save_config_now(CHARGE_ADDR, &v201, 80);
     ok = load_config_layout(CHARGE_ADDR, &charge, &defaults, sizeof(charge), &charge_mode_layout);
-    check(ok && memcmp(&charge, &v201, 80) == 0 && charge.precharge_delay_ms == 500,
+    check(ok && memcmp(&charge, &v201, 80) == 0 && charge.precharge_delay_ms == 500 && !charge.backlight_follows_status,
           "v2.0.1's charge record: every field kept, the precharge's wait 500 ms");
     check(config_read_stored(CHARGE_ADDR, &back, sizeof(back)) && memcmp(&back, &charge, sizeof(back)) == 0,
           "and stored at this version's size");
+
+    // v2.1.x's record (84 bytes): every field kept, the backlight's switch appended off (ADR-025)
+    static eeprom_charge_mode_data_t v213;
+    memcpy(&v213, &v201, sizeof(v213));
+    v213.precharge_delay_ms = 1200;
+    _Static_assert(offsetof(eeprom_charge_mode_data_t, backlight_follows_status) == 84 &&
+                   sizeof(eeprom_charge_mode_data_t) == 88, "appended at 84, past v2.1's 84 bytes");
+    fake_eeprom_erase();
+    save_config_now(CHARGE_ADDR, &v213, 84);
+    memset(&charge, 0xff, sizeof(charge));
+    ok = load_config_layout(CHARGE_ADDR, &charge, &defaults, sizeof(charge), &charge_mode_layout);
+    check(ok && memcmp(&charge, &v213, 84) == 0 && !charge.backlight_follows_status,
+          "v2.1.3's charge record: every field kept, the backlight in its own colour");
+    check(config_read_stored(CHARGE_ADDR, &back, sizeof(back)) && memcmp(&back, &charge, sizeof(back)) == 0,
+          "and stored at this version's size");
+    charge.backlight_follows_status = true;
+    save_config_now(CHARGE_ADDR, &charge, sizeof(charge));
+    ok = load_config_layout(CHARGE_ADDR, &back, &defaults, sizeof(back), &charge_mode_layout);
+    check(ok && back.backlight_follows_status, "the switch, stored on, is read on");
 }
 
 

@@ -365,7 +365,7 @@ class Bench:
                 samples, pending, stopped_at = [], True, None
             samples.append(sample)
             if sample["charge"] == CHARGE_WAIT_FOR_CUP_REMOVAL and last_state == CHARGE_WAIT_FOR_COMPLETE:
-                stopped_at = sample["t"]
+                stopped_at = samples[stop_index(samples)]["t"]
             # A throw is whole once it has been watched after its stop, or the cup has gone before that
             watched = stopped_at is not None and sample["t"] - stopped_at >= watch_s + 0.1
             last_state = sample["charge"]
@@ -450,11 +450,35 @@ def summarise(folder: Path) -> None:
               f"{gained / run_s:.3f} {late:+.3f} {run['note']}")
 
 
+def stop_index(samples: list) -> int:
+    """
+    Where a throw's motors stopped, among its state samples.
+
+    The unit stays in the charging state after the stop, until the throw is judged (ADR-025), so the stop is read from
+    the speeds. A firmware before it left that state at the stop: the sample found is then the cup's removal's first.
+
+    Args:
+        samples: the throw's samples up to its cup's removal, or past it.
+
+    Returns:
+        The index of the first sample of the last stretch with both motors at 0 before the cup's removal; the
+        removal's first sample when no such stretch was read.
+    """
+    at = next(i for i, s in enumerate(samples) if s["charge"] == CHARGE_WAIT_FOR_CUP_REMOVAL)
+    while (at > 0 and samples[at - 1]["charge"] == CHARGE_WAIT_FOR_COMPLETE and samples[at - 1]["coarse"] == 0.0 and
+           samples[at - 1]["fine"] == 0.0):
+        at -= 1
+    return at
+
+
 def throw_facts(samples: list, target: float, watch_s: float) -> dict:
     """One throw from its state samples (zeroing to the cup's removal), or None when it never charged."""
-    charging = [s for s in samples if s["charge"] == CHARGE_WAIT_FOR_COMPLETE]
-    after = [s for s in samples if s["charge"] == CHARGE_WAIT_FOR_CUP_REMOVAL]
-    if not charging or not after:
+    if not any(s["charge"] == CHARGE_WAIT_FOR_CUP_REMOVAL for s in samples):
+        return None
+    stopped = stop_index(samples)
+    charging = [s for s in samples[:stopped] if s["charge"] == CHARGE_WAIT_FOR_COMPLETE]
+    after = [s for s in samples[stopped:] if s["charge"] in (CHARGE_WAIT_FOR_COMPLETE, CHARGE_WAIT_FOR_CUP_REMOVAL)]
+    if not charging:
         return None
     stop = after[0]["t"]
     coarse_on = [s["t"] for s in charging if s["coarse"] > 0.0]

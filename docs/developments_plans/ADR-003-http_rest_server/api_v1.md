@@ -8,7 +8,7 @@ Each field below comes from today's stored structs, read in the code on 2026-11-
 
 ## Words
 
-- **The charge** is the job, from `charge/start` to its stop: charge mode, a loop of throws. **A throw** is one cup, numbered from 1 at each start of the unit. A throw lasts from the start of `zeroing` until its verdict is given, a second after the cup is due off. While it lasts, `in_throw` is true.
+- **The charge** is the job, from `charge/start` to its stop: charge mode, a loop of throws. **A throw** is one cup, numbered from 1 at each start of the unit. A throw lasts from the start of `zeroing` until its verdict is given: `charging` holds through the scale's lag and settle time after the pour, and the cup is asked for only once the throw is judged (ADR-025). While it lasts, `in_throw` is true.
 - **A job** is long work: the charge and the purge now; tuning, an update, a motor's test run later. **The unit runs one job at a time.** `GET /api/v1/system` says which (`activity`).
 
 ## The rules
@@ -333,6 +333,7 @@ Each is `GET` and `PATCH`; the schema names its save path. "When" is when a chan
 | `precharge_time_ms` | integer | ms | 0 to 5,000 *p* (RST is not read while it runs) | now | `c11` |
 | `precharge_speed_rps` | number | rev/s | 0 to 100; used up to the coarse motor's `max_speed_rps` | now | `c12` |
 | `colour_good`, `colour_under`, `colour_over`, `colour_not_ready` | colour | | | now | `c1` to `c4` (`neopixel_..._colour`) |
+| `backlight_follows_status` | boolean | | false by default: the display's backlight keeps its own colour (`settings/leds`). On, it takes the LEDs' colour through a charge (ADR-025) | the next change of status | |
 | `cup_capacity` | number or null | weight | 0 to 10,000; null: never calibrated. How much the cup holds, kept by the calibration (ADR-009, step 1) | now | new |
 | ~~`cup_weight`~~ | | | Removed from the settings (the PR's review, O1, 2026-11-27): nothing set it or read it once the cup's part lost its lift. The record keeps the field, unused | | |
 | `auto_tune` | boolean | | false by default (ADR-009, 2026-11-27). After each window of 25 throws the fine Kp and Kd move toward more throws within the tolerance, then quicker ones (a window is timed by the fine tube's part of its throws, from the coarse tube's stop; a median past 8 s loses), better ones kept into the powder's profile, stored, their writes `by` unit; a change of target, of powder or of the gains begins it afresh from the profile's gains (the PR's review, T1 and T2, 2026-11-27); at the first window's end a coarse Kp whose gain (Kp x the powder's `coarse_weight_per_turn` x the scale's middle lag) is above 0.4 is tried at 0.4 through the second window with the fine gains put right, and kept the same way (ADR-009, 2026-11-26); off, the profile is never changed (ADR-009, step 2) | the next throw | new |

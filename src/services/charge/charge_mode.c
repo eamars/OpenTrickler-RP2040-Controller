@@ -69,6 +69,9 @@ const eeprom_charge_mode_data_t default_charge_mode_data = {
 
     // ADR-022: the fixed wait of every version before it, so an updated unit does as it did
     .precharge_delay_ms = 500,
+
+    // ADR-025: the display's backlight keeps its own colour until the person turns it on
+    .backlight_follows_status = false,
 };
 
 // Configures
@@ -405,14 +408,18 @@ typedef enum {
 static bool charge_mode_end_on_motor_fault(void);
 
 
+// The charge's status on the LEDs, and on the display's backlight where the person has it follow them (ADR-025); else
+// the backlight keeps its own colour
+static void charge_mode_show_status(rgbw_u32_t colour) {
+    bool follows = charge_mode_config.eeprom_charge_mode_data.backlight_follows_status;
+    neopixel_led_set_colour(follows ? colour : neopixel_led_default_colours()->mini12864_backlight_colour,
+                            colour, colour, true);
+}
+
+
 void charge_mode_wait_for_zero() {
     // Set colour to not ready
-    neopixel_led_set_colour(
-        neopixel_led_default_colours()->mini12864_backlight_colour,
-        charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour, 
-        charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour, 
-        true
-    );
+    charge_mode_show_status(charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour);
     
     // Wait for 10 measurements and wait for stable
     float readings[10];
@@ -582,12 +589,7 @@ static void charge_mode_scale_fault(const char * reason, event_reason_t throw_re
         gate_set_ratio(GATE_RATIO_CLOSED, true);
     }
 
-    neopixel_led_set_colour(
-        neopixel_led_default_colours()->mini12864_backlight_colour,
-        charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour,
-        charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour,
-        true
-    );
+    charge_mode_show_status(charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour);
     // A throw that was running is over: its timer stops, as at a normal end, and the screen shows the time it ran.
     // Outside a throw the screen keeps the time of the last one
     charge_mode_pour_ended();
@@ -621,18 +623,92 @@ static bool charge_mode_end_on_motor_fault(void) {
 }
 
 
+/*
+    The wait before the verdict: the slowest lag and the settle time after the stop (ADR-009 step 2), so what was poured
+    has landed and shows. A stop and a driver's fault are read through it, as while the throw pours. False when either
+    ended the throw, with no verdict (ADR-025)
+*/
+#define CHARGE_SETTLE_LOOK_MS 20
+
+static bool charge_mode_wait_to_settle(void) {
+    const TickType_t began = xTaskGetTickCount();
+    const TickType_t wait =
+        pdMS_TO_TICKS((uint32_t) (charge_controller_verdict_after_s(&step2->controller) * 1000.0));
+    while (true) {
+        if (charge_mode_stop_asked()) {
+            charge_mode_config.charge_mode_state = CHARGE_MODE_EXIT;
+            return false;
+        }
+        if (charge_mode_end_on_motor_fault()) {
+            return false;
+        }
+        TickType_t waited = xTaskGetTickCount() - began;
+        if (waited >= wait) {
+            return true;
+        }
+        TickType_t left = wait - waited;
+        vTaskDelay(left < pdMS_TO_TICKS(CHARGE_SETTLE_LOOK_MS) ? left : pdMS_TO_TICKS(CHARGE_SETTLE_LOOK_MS));
+    }
+}
+
+
+/*
+    The throw judged, and only then the cup asked for (ADR-025): the result is kept and its record closed, the throw
+    ends, and the state goes to the cup's removal, so whoever reads "lift the cup" finds this throw's result with it.
+    The event comes after them: a client it wakes reads all of them
+*/
+static void charge_mode_give_verdict(void) {
+    const eeprom_charge_mode_data_t * data = &charge_mode_config.eeprom_charge_mode_data;
+    float current_measurement = scale_get_current_measurement();
+    float error = charge_mode_config.target_charge_weight - current_measurement;
+    event_result_t result;
+
+    // Over charged
+    if (error <= -data->fine_stop_threshold) {
+        result = EVENT_RESULT_OVER;
+        charge_mode_show_status(data->neopixel_over_charge_colour);
+        charge_mode_config.charge_mode_event |= CHARGE_MODE_EVENT_OVER_CHARGE;
+    }
+    // Under charged
+    else if (error >= data->fine_stop_threshold) {
+        result = EVENT_RESULT_UNDER;
+        charge_mode_show_status(data->neopixel_under_charge_colour);
+        charge_mode_config.charge_mode_event |= CHARGE_MODE_EVENT_UNDER_CHARGE;
+    }
+    // Normal
+    else {
+        result = EVENT_RESULT_GOOD;
+        charge_mode_show_status(data->neopixel_normal_charge_colour);
+        charge_mode_config.charge_mode_event &= ~(CHARGE_MODE_EVENT_UNDER_CHARGE | CHARGE_MODE_EVENT_OVER_CHARGE);
+    }
+
+    charge_last_throw = charge_throw_number;
+    charge_last_simulated = charge_throw_simulated;
+    charge_last_result = result;
+    charge_last_reason = EVENT_REASON_FINISHED;
+    charge_last_weight = current_measurement;
+    // The record before the event, so a client the event wakes reads the throw it names (ADR-016, gate 1)
+    charge_throws_close((uint8_t) result, (uint8_t) EVENT_REASON_FINISHED, current_measurement);
+    // The throw is finished: what it read may be written again (ADR-003, gates 3 and 4)
+    activity_throw_end();
+    charge_mode_config.charge_mode_state = CHARGE_MODE_WAIT_FOR_CUP_REMOVAL;
+    event_t finished = {.source = EVENT_SOURCE_THROW, .kind = EVENT_FINISHED, .throw_number = charge_throw_number,
+                        .result = (uint8_t) result, .value = current_measurement,
+                        .value2 = last_charge_elapsed_seconds};
+    events_add(&finished);
+    // Out of the throw, so gains kept are written as any setting between throws
+    charge_step2_at_rest(current_measurement, charge_mode_config.target_charge_weight, last_charge_elapsed_seconds,
+                         charge_fine_part_seconds);
+}
+
+
 void charge_mode_wait_for_complete() {
 
     charge_start_tick = xTaskGetTickCount();
     charge_timer_running = true;
 
     // Set colour to under charge
-    neopixel_led_set_colour(
-        neopixel_led_default_colours()->mini12864_backlight_colour,
-        charge_mode_config.eeprom_charge_mode_data.neopixel_under_charge_colour,
-        charge_mode_config.eeprom_charge_mode_data.neopixel_under_charge_colour,
-        true
-    );
+    charge_mode_show_status(charge_mode_config.eeprom_charge_mode_data.neopixel_under_charge_colour);
 
     // If the servo gate is used then it has to be opened
     if (gate_enabled()) {
@@ -863,7 +939,10 @@ void charge_mode_wait_for_complete() {
         vTaskDelay(pdMS_TO_TICKS(20));  // Wait for other tasks to complete
     }
 
-    charge_mode_config.charge_mode_state = CHARGE_MODE_WAIT_FOR_CUP_REMOVAL;
+    // Still charging until the throw is judged: the cup is asked for after its verdict (ADR-025)
+    if (charge_mode_wait_to_settle()) {
+        charge_mode_give_verdict();
+    }
 }
 
 
@@ -887,74 +966,6 @@ void charge_mode_wait_for_cup_removal() {
     float readings[5];
     float_ring_t data_buffer;
     float_ring_init(&data_buffer, readings, 5);
-
-    // The verdict, read once the slowest lag and the settle time have passed after the stop (ADR-009 step 2): what
-    // was poured has landed and shows
-    vTaskDelay(pdMS_TO_TICKS((uint32_t) (charge_controller_verdict_after_s(&step2->controller) * 1000.0)));
-
-    // Take current measurement
-    float current_measurement = scale_get_current_measurement();
-    float error = charge_mode_config.target_charge_weight - current_measurement;
-
-    // Update LED colour before moving to the next stage
-    // Over charged
-    if (error <= -charge_mode_config.eeprom_charge_mode_data.fine_stop_threshold) {
-        neopixel_led_set_colour(
-            neopixel_led_default_colours()->mini12864_backlight_colour,
-            charge_mode_config.eeprom_charge_mode_data.neopixel_over_charge_colour, 
-            charge_mode_config.eeprom_charge_mode_data.neopixel_over_charge_colour, 
-            true
-        );
-
-        // Set over charge
-        charge_mode_config.charge_mode_event |= CHARGE_MODE_EVENT_OVER_CHARGE;
-    }
-    // Under charged
-    else if (error >= charge_mode_config.eeprom_charge_mode_data.fine_stop_threshold) {
-        neopixel_led_set_colour(
-            neopixel_led_default_colours()->mini12864_backlight_colour, 
-            charge_mode_config.eeprom_charge_mode_data.neopixel_under_charge_colour, 
-            charge_mode_config.eeprom_charge_mode_data.neopixel_under_charge_colour, 
-            true
-        );
-
-        // Set under charge flag
-        charge_mode_config.charge_mode_event |= CHARGE_MODE_EVENT_UNDER_CHARGE;
-
-    }
-    // Normal
-    else {
-        neopixel_led_set_colour(
-            neopixel_led_default_colours()->mini12864_backlight_colour, 
-            charge_mode_config.eeprom_charge_mode_data.neopixel_normal_charge_colour, 
-            charge_mode_config.eeprom_charge_mode_data.neopixel_normal_charge_colour, 
-            true
-        );
-
-        // Clear over and under charge bit
-        charge_mode_config.charge_mode_event &= ~(CHARGE_MODE_EVENT_UNDER_CHARGE | CHARGE_MODE_EVENT_OVER_CHARGE);
-    }
-
-    // The verdict is given, by the test above: the throw is finished, and what it read may be written again
-    // (ADR-003, gates 3 and 4)
-    float fine_stop_threshold = charge_mode_config.eeprom_charge_mode_data.fine_stop_threshold;
-    event_result_t result = error <= -fine_stop_threshold ? EVENT_RESULT_OVER :
-                            error >= fine_stop_threshold ? EVENT_RESULT_UNDER : EVENT_RESULT_GOOD;
-    charge_last_throw = charge_throw_number;
-    charge_last_simulated = charge_throw_simulated;
-    charge_last_result = result;
-    charge_last_reason = EVENT_REASON_FINISHED;
-    charge_last_weight = current_measurement;
-    // The record first, so a client the event wakes reads the throw it names (ADR-016, gate 1)
-    charge_throws_close((uint8_t) result, (uint8_t) EVENT_REASON_FINISHED, current_measurement);
-    event_t finished = {.source = EVENT_SOURCE_THROW, .kind = EVENT_FINISHED, .throw_number = charge_throw_number,
-                        .result = (uint8_t) result, .value = current_measurement,
-                        .value2 = last_charge_elapsed_seconds};
-    events_add(&finished);
-    activity_throw_end();
-    // Out of the throw, so gains kept are written as any setting between throws
-    charge_step2_at_rest(current_measurement, charge_mode_config.target_charge_weight, last_charge_elapsed_seconds,
-                         charge_fine_part_seconds);
 
     // Stop condition: 5 stable measurements in 300ms apart (1.5 seconds minimum)
     while (true) {
@@ -1000,12 +1011,7 @@ void charge_mode_wait_for_cup_removal() {
 
 void charge_mode_wait_for_cup_return() { 
     // Set colour to not ready
-    neopixel_led_set_colour(
-        neopixel_led_default_colours()->mini12864_backlight_colour, 
-        charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour, 
-        charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour, 
-        true
-    );
+    charge_mode_show_status(charge_mode_config.eeprom_charge_mode_data.neopixel_not_ready_colour);
 
     snprintf(title_string, sizeof(title_string), "Return Cup");
 

@@ -2879,8 +2879,8 @@ static const char *const api_v1_schema_states[] = {
     "and a start is taken again once it is idle\"}]",
     "\"charge\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and not begun "
     "yet\"},{\"value\":\"zeroing\",\"about\":\"a throw waits for the scale to read zero, steady\"},"
-    "{\"value\":\"charging\",\"about\":\"a throw pours to the target\"},{\"value\":\"waiting_for_cup_removal\","
-    "\"about\":\"the throw's verdict is given: the cup is to be lifted\"},{\"value\":\"waiting_for_cup_return\","
+    "{\"value\":\"charging\",\"about\":\"a throw pours to the target, and settles for its verdict\"},"
+    "{\"value\":\"waiting_for_cup_removal\",\"about\":\"the throw's verdict is given: the cup is to be lifted\"},{\"value\":\"waiting_for_cup_return\","
     "\"about\":\"the cup is away; the next throw begins when it is back\"},{\"value\":\"fault\",\"about\":\"the "
     "charge ended on a fault (last.reason) and waits for a stop or a press to acknowledge it\"}]",
     "\"purge\":[{\"value\":\"idle\"},{\"value\":\"starting\",\"about\":\"asked, and not begun "
