@@ -62,6 +62,10 @@ typedef struct {
     // padding: a record stored before it is 80 bytes, found at that size, and this field takes its default, 500 ms,
     // the fixed wait every version before it made
     uint32_t precharge_delay_ms;
+    // The display's backlight in the status's colour through a charge (ADR-025), off by default. Appended at the end, at
+    // 84, the record 88 bytes: one stored before it is 84 bytes, found at that size, and this field takes its default.
+    // The next field appended starts past the padding after it
+    bool backlight_follows_status;
 } eeprom_charge_mode_data_t;
 
 typedef struct {
