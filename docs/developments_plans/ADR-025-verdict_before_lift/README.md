@@ -1,6 +1,6 @@
 # ADR-025: the cup asked for once the throw is judged, and a backlight that follows the status
 
-Status: **Open** 2026-12-29: built on `adr025_gate1` and proven on the ESP32-S3-Pico the day it was drafted ([progress](progress.md)). Left: the owner's look at the backlight, the last section here. Read in the code at `8b5b132b` (main) before it was built; part A's faults shown on v2.1.3 on that unit ("What we know").
+Status: **Built** 2026-12-29, its one gate proven on the ESP32-S3-Pico the day it was drafted ([progress](progress.md)), the backlight's colours passed by the owner ("Looks good"). Read in the code at `8b5b132b` (main) before it was built; part A's faults shown on v2.1.3 on that unit ("What we know").
 
 ## What we want
 
@@ -126,7 +126,7 @@ One unit is enough (the application layer), whichever has its real scale sending
 
 ## The final check: the owner's eye on the backlight
 
-Everything else is proven ([progress](progress.md)). What is left is whether the display reads well with its backlight in the status's colours. The ESP32-S3-Pico (192.168.2.104) runs the build, its switch off as stored.
+Everything else was proven first ([progress](progress.md)). This was the last check: whether the display reads well with its backlight in the status's colours, on the ESP32-S3-Pico (192.168.2.104), its switch off as stored.
 
 1. The hopper empty, the A&D on, a cup or nothing on it. The motors turn; the scale is simulated.
 2. In a terminal at the repository's root, standing where you can see the display:
@@ -145,4 +145,4 @@ Everything else is proven ([progress](progress.md)). What is left is whether the
 
 4. The question: can you read the screen in each of the four? If one is hard to read, say which. The defaults are not changed for it, as every unit has its colours stored; the switch's line in the settings already says to choose a lighter one.
 
-"It reads well" closes the ADR: Built, here and in the index, before its PR.
+**Passed 2026-12-29.** The owner: "Looks good. I'm happy to push and make a PR."

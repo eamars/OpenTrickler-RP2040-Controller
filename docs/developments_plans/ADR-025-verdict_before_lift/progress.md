@@ -33,6 +33,6 @@ The time shown stands still through the wait, and the verdicts and weights are t
 
 The unit's settings at the end are those copied before the first flash, but for the new switch, off. One unit, as the change is the application layer's; the Pico W was not flashed.
 
-## Left
+## Closed
 
-The owner's look at the backlight: the README's last section.
+Built 2026-12-29: nothing left. The owner's look at the backlight, the README's last section: "Looks good".
