@@ -16,7 +16,6 @@
 #include "esp_heap_caps.h"
 #include "esp_psram.h"
 #include "esp_random.h"
-#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -33,8 +32,17 @@ uint64_t chip_time_us(void) {
 }
 
 
+/*
+ * By the system timer, one for both cores. ESP-IDF's esp_rom_delay_us counts the cycles of the core it runs on, and a
+ * task free to take either core may move to the other in the middle of it: the two counts are unrelated, and the wait
+ * ends early. The EEPROM's 5 ms write cycle was cut to as little as 0.05 ms so, and the chip, still busy, refused the
+ * next transfer (v2.1.4: "Charge: not stored by the update")
+ */
 void chip_busy_wait_us(uint32_t us) {
-    esp_rom_delay_us(us);
+    const int64_t began = esp_timer_get_time();
+    while (esp_timer_get_time() - began < (int64_t) us) {
+        // the wait is the work
+    }
 }
 
 
