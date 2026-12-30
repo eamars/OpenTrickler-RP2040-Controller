@@ -1504,7 +1504,22 @@
       "access": "read_write",
       "applies": "now",
       "refused_while": "in_throw",
-      "about": "The fine trickler stops this far below the target; a throw further off than it is over or under"
+      "about": "The fine trickler stops this far below the target, for the powder that still lands: raise it when throws keep landing over. How a throw is judged is the acceptance threshold's"
+     },
+     {
+      "name": "acceptance_threshold",
+      "label": "Acceptance threshold",
+      "group": "Thresholds",
+      "type": "number",
+      "unit": "weight",
+      "min": 0,
+      "max": 10,
+      "edit_step": 0.01,
+      "short_label": "Acceptance",
+      "access": "read_write",
+      "applies": "now",
+      "refused_while": "in_throw",
+      "about": "A throw is good up to this far from the target, either way, by the weight as the screen shows it; further off it is over or under. It judges a throw and the auto-tuner aims for it; it stops no trickler"
      },
      {
       "name": "steady_sd_margin",
@@ -1553,7 +1568,7 @@
       "access": "read_write",
       "applies": "now",
       "refused_while": "in_throw",
-      "about": "Decimals of the weight and of the target on the screen. A change keeps each load's target as a weight, and is refused when one of them cannot be shown at the new decimals"
+      "about": "Decimals of the weight and of the target on the screen; a throw is judged by the weight at these decimals. A change keeps each load's target as a weight, and is refused when one of them cannot be shown at the new decimals"
      },
      {
       "name": "coarse_stop_gate_ratio",
@@ -1664,7 +1679,7 @@
       "access": "read_write",
       "applies": "now",
       "refused_while": "in_throw",
-      "about": "The LEDs' colour after a throw within the fine stop threshold"
+      "about": "The LEDs' colour after a throw within the acceptance threshold"
      },
      {
       "name": "colour_under",
@@ -1728,7 +1743,7 @@
       "access": "read_write",
       "applies": "the next throw",
       "refused_while": "in_throw",
-      "about": "After each window of 25 throws the fine Kp and Kd move toward more throws within the tolerance, then quicker ones, better ones kept into the powder's profile; a coarse Kp so high its powder overshoots is brought down once; a change of target begins it afresh; off, the profile is never changed"
+      "about": "After each window of 25 throws the fine Kp and Kd move toward more good throws, then quicker ones, better ones kept into the powder's profile; a coarse Kp so high its powder overshoots is brought down once; a change of target or of the acceptance threshold begins it afresh; off, the profile is never changed"
      },
      {
       "name": "forecast",
@@ -3235,6 +3250,9 @@
     "name": "fine_threshold"
    },
    {
+    "name": "acceptance_threshold"
+   },
+   {
     "name": "forecast"
    },
    {
@@ -3364,6 +3382,7 @@
     "saved": true,
     "coarse_stop_threshold": 5,
     "fine_stop_threshold": 0.03,
+    "acceptance_threshold": 0.03,
     "steady_sd_margin": 0.02,
     "zero_mean_margin": 0.02,
     "decimal_places": 2,
@@ -3897,6 +3916,7 @@
   "saved": true,
   "coarse_stop_threshold": 5,
   "fine_stop_threshold": 0.03,
+  "acceptance_threshold": 0.03,
   "steady_sd_margin": 0.02,
   "zero_mean_margin": 0.02,
   "decimal_places": 2,

@@ -2822,7 +2822,8 @@ class Session:
         powder = unit.read("charge")["powder_profile"]
         powder_path = f"powder_profiles/{powder}"
         profile = unit.read(powder_path)
-        found = {"threshold": charge_settings["fine_stop_threshold"], "kp": profile["fine_kp"]}
+        found = {"threshold": charge_settings["fine_stop_threshold"], "kp": profile["fine_kp"],
+                 "acceptance": charge_settings["acceptance_threshold"]}
         newest_before = unit.throws()["newest"]
         self.log.write("rc", f"tuning_check: powder {powder}, fine stop threshold {found['threshold']}, fine kp "
                              f"{found['kp']}; {newest_before} throws recorded since the start")
@@ -2851,7 +2852,7 @@ class Session:
             held["answered"] = time.monotonic()
             held["took_s"] = held["answered"] - asked
 
-        expected = {}       # by throw: (fine stop threshold, fine kp) live when it was thrown
+        expected = {}       # by throw: (fine stop threshold, acceptance threshold, fine kp) live when it was thrown
         numbers = []
         if self.send("sim on") is None or self.failures:
             return
@@ -2862,14 +2863,17 @@ class Session:
             if finished is None:
                 return
             numbers.append(finished["throw"])
-            expected[finished["throw"]] = (found["threshold"], found["kp"])
+            expected[finished["throw"]] = (found["threshold"], found["acceptance"], found["kp"])
 
             # Between the verdict and the cup's return, as an agent writes: live, not stored
             threshold_b = round(found["threshold"] + 0.01, 3)
             kp_b = round(found["kp"] * 0.8, 4) if found["kp"] > 0 else 0.5
-            unit.write("settings/charge", fine_stop_threshold=threshold_b)
+            unit.write("settings/charge", fine_stop_threshold=threshold_b,
+                       acceptance_threshold=round(found["acceptance"] + 0.02, 3))
             unit.write(powder_path, fine_kp=kp_b)
-            live = (unit.read("settings/charge")["fine_stop_threshold"], unit.read(powder_path)["fine_kp"])
+            charge_live = unit.read("settings/charge")
+            live = (charge_live["fine_stop_threshold"], charge_live["acceptance_threshold"],
+                    unit.read(powder_path)["fine_kp"])
             waiter = threading.Thread(target=held_read, args=(finished["throw"],), daemon=True)
             waiter.start()
             finished = wait_event("throw", "finished")
@@ -2896,7 +2900,7 @@ class Session:
             if finished is None:
                 return
             numbers.append(finished["throw"])
-            expected[finished["throw"]] = (found["threshold"], found["kp"])
+            expected[finished["throw"]] = (found["threshold"], found["acceptance"], found["kp"])
 
             # The next throw cut short: stopped while it runs
             started = wait_event("throw", "started")
@@ -2937,10 +2941,10 @@ class Session:
                           f"{record['target']}, powder {record['powder_profile']}")
             if number in expected:
                 gains = record["gains"] or {}
-                thrown = (record["fine_threshold"], (gains.get("fine") or {}).get("kp"))
+                thrown = (record["fine_threshold"], record["acceptance_threshold"], (gains.get("fine") or {}).get("kp"))
                 if record["result"] == "none" or gains.get("by") != "profile" or thrown != expected[number]:
                     self.fail(f"tuning_check: throw {number}: {record['result']}, gains by {gains.get('by')}, "
-                              f"threshold and fine kp {thrown}, not as live {expected[number]}")
+                              f"thresholds and fine kp {thrown}, not as live {expected[number]}")
             elif (record["result"], record["reason"]) != ("none", "stopped"):
                 self.fail(f"tuning_check: throw {number}, stopped: {record['result']}, {record['reason']}")
         if unit.read("settings") != export_before:

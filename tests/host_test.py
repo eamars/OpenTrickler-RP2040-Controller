@@ -26,7 +26,7 @@ OUT = REPO / "build_host"
 VERSIONS = dict(re.findall(r"^([A-Z_]+)=(\S+)", (REPO / "toolchain.env").read_text(encoding="utf-8"), re.M))
 
 # The tests that are programs: each a target of tests/host/CMakeLists.txt, run with no argument
-TESTS = ("config_migration_test", "scale_framing_test", "job_steps_test")
+TESTS = ("config_migration_test", "scale_framing_test", "charge_verdict_test", "job_steps_test")
 # The stand-in's copy of the calibration's steps (tests/web_test.py), as the firmware's tables give them (ADR-020,
 # gate 3): compared with them on every run, so the stand-in says the unit's words. --write-steps writes it afresh
 STEPS = REPO / "tests" / "web_test_steps.json"

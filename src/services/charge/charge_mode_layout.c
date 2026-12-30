@@ -13,6 +13,7 @@
  * precharge_enable at 25, precharge_time_ms at 28, precharge_speed_rps at 32, the four colours at 36 to 48. Where each
  * lies now is the compiler's (offsetof), so the map holds on any build of this struct, the host's too.
  */
+#include <math.h>
 #include <stddef.h>
 
 #include "charge_mode.h"
@@ -50,3 +51,14 @@ const config_layout_t charge_mode_layout = {
     .past = charge_past,
     .past_count = sizeof(charge_past) / sizeof(charge_past[0]),
 };
+
+
+// By the field's own "never set", not by the load having read another version's record: the next version's load does
+// that too, and would write over what the person set
+bool charge_mode_set_acceptance(eeprom_charge_mode_data_t *data) {
+    if (data->acceptance_threshold >= 0.0f) {
+        return false;
+    }
+    data->acceptance_threshold = fmaxf(data->fine_stop_threshold, 0.0f);
+    return true;
+}

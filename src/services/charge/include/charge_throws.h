@@ -38,6 +38,7 @@ typedef struct {
     float fine_kd;
     float coarse_threshold;
     float fine_threshold;
+    float acceptance_threshold; // what its verdict was given by (ADR-026)
     uint16_t number;
     uint8_t charge_profile;
     uint8_t powder_profile;

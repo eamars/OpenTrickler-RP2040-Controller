@@ -63,9 +63,12 @@ typedef struct {
     // the fixed wait every version before it made
     uint32_t precharge_delay_ms;
     // The display's backlight in the status's colour through a charge (ADR-025), off by default. Appended at the end, at
-    // 84, the record 88 bytes: one stored before it is 84 bytes, found at that size, and this field takes its default.
-    // The next field appended starts past the padding after it
+    // 84, the record 88 bytes: one stored before it is 84 bytes, found at that size, and this field takes its default
     bool backlight_follows_status;
+    // How far from the target a good throw may be, either way (ADR-026). Appended at the end, at 88, past the padding,
+    // the record 92 bytes. Its default is -1, never set: the load then gives it the record's own fine_stop_threshold,
+    // which judged a throw in every version before it (charge_mode_set_acceptance)
+    float acceptance_threshold;
 } eeprom_charge_mode_data_t;
 
 typedef struct {
@@ -86,6 +89,9 @@ extern "C" {
  * field by field. v1.19 and v2.0.0 inserted fields in it (ADR-009's review, B1); the owner's floor is v1.21
  */
 extern const config_layout_t charge_mode_layout;
+// The acceptance threshold of a record that never had one: its fine stop threshold (ADR-026). True when it was given
+// it, to be stored: from then on it is the person's, and no later load writes it
+bool charge_mode_set_acceptance(eeprom_charge_mode_data_t *data);
 
 
 bool charge_mode_config_init(void);

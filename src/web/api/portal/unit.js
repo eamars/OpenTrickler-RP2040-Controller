@@ -217,6 +217,16 @@ function gatePositions(path, values) {
     return out;
 }
 
+// A copy from before ADR-026, v1's or v2's: its fine stop threshold judged a throw too, so it is the acceptance
+// threshold's value. Left out, the unit would go on judging by its own, with nothing said
+function acceptanceOf(path, values) {
+    if (path !== "/api/v1/settings/charge" || typeof values.fine_stop_threshold !== "number" ||
+        "acceptance_threshold" in values) {
+        return values;
+    }
+    return {...values, acceptance_threshold: values.fine_stop_threshold};
+}
+
 // Every resource in the file written with the fields this unit's schema has and may write; what is refused named
 // features: 72 74
 async function importSettings() {
@@ -249,7 +259,7 @@ async function importSettings() {
         }
         const names = resource.fields.filter((f) => f.access === "read_write").map((f) => f.name);
         const all = ["saved", ...resource.fields.map((f) => f.name)];    // `saved` is the copy's, never a setting
-        const converted = gatePositions(path, values);
+        const converted = acceptanceOf(path, gatePositions(path, values));
         dropped.push(...Object.keys(converted).filter((name) => !all.includes(name)).map((name) =>
             `${resource.label} ${name}`));
         const body = Object.fromEntries(Object.entries(converted).filter(([name]) => names.includes(name)));

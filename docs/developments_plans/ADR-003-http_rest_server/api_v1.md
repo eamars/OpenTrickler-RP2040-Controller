@@ -39,6 +39,7 @@ What may change within v1, and what a client does about it:
 - **A settings write's unknown name:** A settings write that names a field the resource does not have is answered 200 with the names in `"ignored"` (ADR-009, 2026-11-26), where it was 400 `unknown_field` before; an action's body still refuses one.
 - **A choice may gain values:** a new scale driver, a new state, a new end reason, a new event kind, a new `activity`. A client treats a value it does not know as "something else", and does not fail.
 - **A field never goes, and never changes its meaning or its unit.** A setting that moves keeps its old place as the default. For example, if the stop thresholds become per profile (ADR-009, ADR-014), `settings/charge` keeps them, and a profile's own field, `null` when not set, uses that default.
+  - One exception, named here (ADR-026): `fine_stop_threshold` decided the fine trickler's stop and how a throw is judged; since `acceptance_threshold` it decides the stop alone. A client that wrote it to set the tolerance writes `acceptance_threshold`.
 - **Limits, defaults and steps are the schema's, not the contract's.** They may change from one build to another; the schema is the truth for its build.
 - **A part a board does not carry** (ADR-005) is absent: its paths answer 404, and the index and the schema do not list it. A client learns what is there from `GET /api/v1`, not from this file.
 - **Every job has one shape:** a resource with a `state`, `POST .../start` and `POST .../stop`, `fault` when it ended on one, refusals with 409, its events in the unit's one event log, and a place in `activity` and in `POST /api/v1/stop`.
@@ -320,10 +321,11 @@ Each is `GET` and `PATCH`; the schema names its save path. "When" is when a chan
 | Field | Type | Unit | Limits | When | Today |
 |---|---|---|---|---|---|
 | `coarse_stop_threshold` | number | weight | 0 to 100 *p* | now | `c5` |
-| `fine_stop_threshold` | number | weight | 0 to 10 *p* | now | `c6` |
+| `fine_stop_threshold` | number | weight | 0 to 10 *p*: how far below the target the fine trickler stops, compared to 0.001 | now | `c6` |
+| `acceptance_threshold` | number | weight | 0 to 10 *p*: how far from the target, either way, a throw is still good, by the weight at `decimal_places`. What the auto-tuner counts as good. A unit updated from before it starts with its `fine_stop_threshold` (ADR-026) | now | |
 | `steady_sd_margin` | number | weight | 0 to 1 *p*. The steady test, in three places: the zero, the cup's removal, the resume after a pause. The scale's calibration writes it from the scale's own noise (ADR-009, 2026-11-26) | now | `c7` (`set_point_sd_margin`) |
 | `zero_mean_margin` | number | weight | 0 to 1 *p*. Written with `steady_sd_margin` by the scale's calibration. The cup counts as lifted once the readings are steady and their mean 10 of it below zero (ADR-009, 2026-11-26) | now | `c8` (`set_point_mean_margin`) |
-| `decimal_places` | choice | | 2, 3 | now. A change keeps each charge profile's target as a weight, and is refused (400 `out_of_range`) when one of the eight cannot be shown at the new decimals, its message naming that profile (review D2; ADR-014) | `c9` (an index) |
+| `decimal_places` | choice | | 2, 3. A throw is judged by the weight at these decimals (ADR-026) | now. A change keeps each charge profile's target as a weight, and is refused (400 `out_of_range`) when one of the eight cannot be shown at the new decimals, its message naming that profile (review D2; ADR-014) | `c9` (an index) |
 | `coarse_stop_gate_ratio` | number or null | | 0 to 1; null: the gate is not moved | now | `c13` (-1 for not moved) |
 | `coarse_stop_backoff_enable` | boolean | | false by default: v1.21 had no back-off (ADR-009, 2026-11-27) | now | `c14` |
 | `coarse_stop_backoff_turns` | number | turns | 0.125 to 2 *p*, step 0.125 | now | `c15` |
@@ -336,7 +338,7 @@ Each is `GET` and `PATCH`; the schema names its save path. "When" is when a chan
 | `backlight_follows_status` | boolean | | false by default: the display's backlight keeps its own colour (`settings/leds`). On, it takes the LEDs' colour through a charge (ADR-025) | the next change of status | |
 | `cup_capacity` | number or null | weight | 0 to 10,000; null: never calibrated. How much the cup holds, kept by the calibration (ADR-009, step 1) | now | new |
 | ~~`cup_weight`~~ | | | Removed from the settings (the PR's review, O1, 2026-11-27): nothing set it or read it once the cup's part lost its lift. The record keeps the field, unused | | |
-| `auto_tune` | boolean | | false by default (ADR-009, 2026-11-27). After each window of 25 throws the fine Kp and Kd move toward more throws within the tolerance, then quicker ones (a window is timed by the fine tube's part of its throws, from the coarse tube's stop; a median past 8 s loses), better ones kept into the powder's profile, stored, their writes `by` unit; a change of target, of powder or of the gains begins it afresh from the profile's gains (the PR's review, T1 and T2, 2026-11-27); at the first window's end a coarse Kp whose gain (Kp x the powder's `coarse_weight_per_turn` x the scale's middle lag) is above 0.4 is tried at 0.4 through the second window with the fine gains put right, and kept the same way (ADR-009, 2026-11-26); off, the profile is never changed (ADR-009, step 2) | the next throw | new |
+| `auto_tune` | boolean | | false by default (ADR-009, 2026-11-27). After each window of 25 throws the fine Kp and Kd move toward more good throws (`acceptance_threshold`), then quicker ones (a window is timed by the fine tube's part of its throws, from the coarse tube's stop; a median past 8 s loses), better ones kept into the powder's profile, stored, their writes `by` unit; a change of target, of powder or of the gains begins it afresh from the profile's gains (the PR's review, T1 and T2, 2026-11-27); at the first window's end a coarse Kp whose gain (Kp x the powder's `coarse_weight_per_turn` x the scale's middle lag) is above 0.4 is tried at 0.4 through the second window with the fine gains put right, and kept the same way (ADR-009, 2026-11-26); off, the profile is never changed (ADR-009, step 2) | the next throw | new |
 | `forecast` | boolean | | false by default (ADR-009, 2026-11-27). On: the fine trickler's PID steers on the reading and the powder still falling, held slow enough that what is falling never passes the target, and a throw whose fine powder stops coming ends on the fault "Fine: no powder". Off: the PID on the reading alone, as main's loop (its integral still held at the speed limits) | the next throw | new |
 
 ### `/api/v1/settings/motors/coarse` and `/api/v1/settings/motors/fine`, both saved at `/api/v1/settings/motors/save` (refused while a job runs)
@@ -467,9 +469,9 @@ A record is closed at the throw's verdict, before its `throw finished` event, or
 | `fall` | `weight` less `fine_stop.weight`: what landed after the fine stop; null without a verdict |
 | `pauses` | the pauses for want of readings (ADR-013) |
 | `gains` | `coarse` and `fine`, each `kp`, `ki`, `kd`, as thrown, and `by`: `profile`, or `auto_tune` (the auto-tuner's trial, which no settings resource holds); null when it ended before its pour |
-| `coarse_threshold`, `fine_threshold`, `forecast`, `auto_tune`, `backoff` | the charge's settings it was thrown on; null when it ended before its pour |
+| `coarse_threshold`, `fine_threshold`, `acceptance_threshold`, `forecast`, `auto_tune`, `backoff` | the charge's settings it was thrown on, and judged by; null when it ended before its pour |
 
-Weights are in the scale's unit. A figure the throw did not reach is `null`. The record takes about 2.9 KB of the FreeRTOS heap, taken at the first charge and kept; with none to have the charge ends at once, "No memory", as for the controller.
+Weights are in the scale's unit. A figure the throw did not reach is `null`. The record takes about 3 KB of the FreeRTOS heap, taken at the first charge and kept; with none to have the charge ends at once, "No memory", as for the controller.
 
 ### What was reserved here, and dropped
 

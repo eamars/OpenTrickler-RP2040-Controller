@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "charge_controller.h"
 #include "charge_tuner.h"
+#include "charge_verdict.h"
 #include "charge_throws.h"
 #include "chip.h"
 
@@ -72,6 +73,9 @@ const eeprom_charge_mode_data_t default_charge_mode_data = {
 
     // ADR-025: the display's backlight keeps its own colour until the person turns it on
     .backlight_follows_status = false,
+
+    // ADR-026: never set, the load gives it the fine stop threshold (charge_mode_set_acceptance)
+    .acceptance_threshold = -1.0f,
 };
 
 // Configures
@@ -175,8 +179,9 @@ static void charge_mode_log_stopped(activity_by_t by, event_reason_t reason) {
     first charge (the Pico W has no static RAM to spare). The throw's room is borrowed from the heap for the throws
     that use it: with the forecast or the tuner on; with both off none is borrowed and the throw is main's loop and
     no more (the PR's review, C3). Both begin afresh at a start of the unit, at a change of powder or of the scale's
-    unit, and the tuner when the profile's fine gains are changed elsewhere, the switch is turned or the target is
-    changed: its windows' times are one target's (the PR's review, T2)
+    unit, and the tuner when the profile's fine gains are changed elsewhere, the switch is turned, the target is
+    changed: its windows' times are one target's (the PR's review, T2), or what the verdict passes is: the share it
+    holds its gains by was counted with it (ADR-026)
 */
 typedef struct {
     charge_controller_t controller;
@@ -187,6 +192,7 @@ static charge_room_t * charge_room = NULL;
 static int charge_tuned_profile = -1;           // the powder they are for; -1 none yet
 static bool charge_tuning = false;              // the switch then
 static float charge_tuned_target = NAN;         // the target the tuner's throws were thrown at
+static double charge_tuned_tolerance = NAN;     // the tolerance they were counted with
 static float charge_fine_part_seconds = 0.0f;   // the last throw's: from the coarse tube's stop to the throw's
 static float charge_profile_kp = NAN;           // the profile's fine gains as last seen or written
 static float charge_profile_kd = NAN;
@@ -216,6 +222,19 @@ static size_t charge_heap_low = SIZE_MAX;
 #define CHARGE_DEFAULT_LAG_S 0.8f
 
 
+// The decimals the screen shows, by which a throw is judged (ADR-026)
+static int charge_mode_decimals(void) {
+    return charge_mode_config.eeprom_charge_mode_data.decimal_places == DP_3 ? 3 : 2;
+}
+
+
+// What the tuner counts a good throw by: the verdict's own limit
+static double charge_mode_tolerance(void) {
+    return charge_verdict_tolerance(charge_mode_config.eeprom_charge_mode_data.acceptance_threshold,
+                                    charge_mode_decimals());
+}
+
+
 static void charge_step2_configure(profile_t * profile) {
     eeprom_charge_mode_data_t * data = &charge_mode_config.eeprom_charge_mode_data;
     int idx = (int) profile_get_selected_idx();
@@ -225,11 +244,13 @@ static void charge_step2_configure(profile_t * profile) {
         charge_controller_init(&step2->controller);
         charge_tuned_profile = idx;
     }
+    double tolerance = charge_mode_tolerance();
     if (!same || data->auto_tune != charge_tuning || profile->fine_kp != charge_profile_kp ||
         profile->fine_kd != charge_profile_kd || profile->fine_ki != charge_profile_ki ||
         profile->coarse_kp != charge_profile_coarse_kp ||
-        charge_mode_config.target_charge_weight != charge_tuned_target) {
-        charge_tuner_init(&step2->tuner, data->fine_stop_threshold);
+        charge_mode_config.target_charge_weight != charge_tuned_target || tolerance != charge_tuned_tolerance) {
+        charge_tuner_init(&step2->tuner, tolerance);
+        charge_tuned_tolerance = tolerance;
         charge_tuning = data->auto_tune;
         charge_tuned_target = charge_mode_config.target_charge_weight;
         charge_profile_kp = profile->fine_kp;
@@ -243,7 +264,6 @@ static void charge_step2_configure(profile_t * profile) {
                (double) profile->fine_kp, (double) profile->fine_kd, (double) profile->fine_ki,
                (double) profile->coarse_kp);
     }
-    step2->tuner.tolerance = data->fine_stop_threshold;
     if (!data->auto_tune) {
         charge_kp = profile->fine_kp;
         charge_kd = profile->fine_kd;
@@ -660,17 +680,19 @@ static bool charge_mode_wait_to_settle(void) {
 static void charge_mode_give_verdict(void) {
     const eeprom_charge_mode_data_t * data = &charge_mode_config.eeprom_charge_mode_data;
     float current_measurement = scale_get_current_measurement();
-    float error = charge_mode_config.target_charge_weight - current_measurement;
+    // As the screen shows it, within the acceptance threshold (ADR-026)
+    charge_verdict_t verdict = charge_verdict(charge_mode_config.target_charge_weight, current_measurement,
+                                              data->acceptance_threshold, charge_mode_decimals());
     event_result_t result;
 
     // Over charged
-    if (error <= -data->fine_stop_threshold) {
+    if (verdict == CHARGE_VERDICT_OVER) {
         result = EVENT_RESULT_OVER;
         charge_mode_show_status(data->neopixel_over_charge_colour);
         charge_mode_config.charge_mode_event |= CHARGE_MODE_EVENT_OVER_CHARGE;
     }
     // Under charged
-    else if (error >= data->fine_stop_threshold) {
+    else if (verdict == CHARGE_VERDICT_UNDER) {
         result = EVENT_RESULT_UNDER;
         charge_mode_show_status(data->neopixel_under_charge_colour);
         charge_mode_config.charge_mode_event |= CHARGE_MODE_EVENT_UNDER_CHARGE;
@@ -744,6 +766,7 @@ void charge_mode_wait_for_complete() {
                                                config->coarse.kp != profile->coarse_kp);
         record->coarse_threshold = config->coarse_threshold;
         record->fine_threshold = config->fine_threshold;
+        record->acceptance_threshold = data->acceptance_threshold;
         record->forecast = config->forecast;
         record->auto_tune = data->auto_tune;
         record->backoff = config->backoff_enable;
@@ -1068,7 +1091,7 @@ static bool charge_mode_take_kept(void) {
             return false;
         }
         charge_controller_init(&step2->controller);
-        charge_tuner_init(&step2->tuner, charge_mode_config.eeprom_charge_mode_data.fine_stop_threshold);
+        charge_tuner_init(&step2->tuner, charge_mode_tolerance());
         charge_tuned_profile = -1;
     }
     if (!charge_throws_ready()) {
@@ -1202,8 +1225,15 @@ uint8_t charge_mode_menu(void) {
 bool charge_mode_config_init(void) {
     // Read charge mode config from EEPROM: whatever is found, the struct holds settings to run on (ADR-017, gate 1)
     // Its history had insertions: read through its layout (charge_mode_layout.c; ADR-009's review, B1)
-    load_config_layout(EEPROM_CHARGE_MODE_BASE_ADDR, &charge_mode_config.eeprom_charge_mode_data,
-                       &default_charge_mode_data, sizeof(eeprom_charge_mode_data_t), &charge_mode_layout);
+    config_found_t found = load_config_layout(EEPROM_CHARGE_MODE_BASE_ADDR, &charge_mode_config.eeprom_charge_mode_data,
+                                              &default_charge_mode_data, sizeof(eeprom_charge_mode_data_t),
+                                              &charge_mode_layout);
+    // A record that did not read stays as it is on the chip: the value is given in RAM alone
+    if (charge_mode_set_acceptance(&charge_mode_config.eeprom_charge_mode_data) && !config_found_amiss(found)) {
+        printf("Charge: the acceptance threshold set from the fine stop threshold, %.3f%s\n",
+               (double) charge_mode_config.eeprom_charge_mode_data.acceptance_threshold,
+               charge_mode_config_save() ? "" : ", not stored");
+    }
 
     charge_mode_settings_register();
     // What the charge keeps for good, while the heap is whole; a charge takes it again if there was no room

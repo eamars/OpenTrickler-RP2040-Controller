@@ -161,6 +161,9 @@ bool charge_controller_start(charge_controller_t *controller, charge_room_t *roo
     controller->room = room;
     controller->start_ms = now_ms;
     controller->target = target;
+    // The target less the fine threshold in whole thousandths, and half of one: a reading exactly there ends the throw
+    // at every target, where a float's rounding decided it (ADR-026)
+    controller->stop_at = (round(target * 1000.0) - round((double) config->fine_threshold * 1000.0) - 0.5) / 1000.0;
     controller->coarse_target = fmax(0.0, target - config->coarse_threshold);
     controller->coarse_rps = 0.0;
     controller->fine_rps = 0.0;
@@ -212,10 +215,10 @@ static double forecast(const charge_controller_t *controller) {
 }
 
 
-// The throw's end, main's rule: the reading less than the fine threshold under the target (charge_mode.c's loop
-// before ADR-009). The PID still aims at the target itself
+// The throw's end, main's rule: the reading the fine threshold under the target or nearer (charge_mode.c's loop before
+// ADR-009). The PID still aims at the target itself
 static bool reached(const charge_controller_t *controller) {
-    return controller->target - controller->reading < controller->config.fine_threshold;
+    return controller->reading >= controller->stop_at;
 }
 
 
