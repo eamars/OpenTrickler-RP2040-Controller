@@ -58,7 +58,7 @@ charge_throw_t *charge_throws_open(uint16_t number, uint8_t charge_profile, uint
         .weight = NAN, .elapsed_s = NAN, .coarse_s = NAN, .fine_s = NAN,
         .coarse_stop_weight = NAN, .coarse_stop_rps = NAN, .fine_stop_weight = NAN, .fine_stop_rps = NAN,
         .coarse_kp = NAN, .coarse_ki = NAN, .coarse_kd = NAN, .fine_kp = NAN, .fine_ki = NAN, .fine_kd = NAN,
-        .coarse_threshold = NAN, .fine_threshold = NAN,
+        .coarse_threshold = NAN, .fine_threshold = NAN, .acceptance_threshold = NAN,
         .result = (uint8_t) EVENT_RESULT_NONE, .reason = (uint8_t) EVENT_REASON_NONE,
     };
     charge_throw_t *record = &throws->now;
@@ -213,6 +213,7 @@ void charge_throws_write_json(const charge_throw_t *record, char *out, size_t ro
     }
     write_float_member(out, room, len, "coarse_threshold", record->coarse_threshold);
     write_float_member(out, room, len, "fine_threshold", record->fine_threshold);
+    write_float_member(out, room, len, "acceptance_threshold", record->acceptance_threshold);
     write_switch(out, room, len, "forecast", record->configured, record->forecast);
     write_switch(out, room, len, "auto_tune", record->configured, record->auto_tune);
     write_switch(out, room, len, "backoff", record->configured, record->backoff);

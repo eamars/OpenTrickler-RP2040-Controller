@@ -31,8 +31,16 @@ static const setting_field_t charge_fields[] = {
      .applies = "now"},
     {.name = "fine_stop_threshold", .label = "Fine stop threshold", .group = "Thresholds",
      .short_label = "Fine stop", .edit_step = 0.01f,
-     .about = "The fine trickler stops this far below the target; a throw further off than it is over or under",
+     .about = "The fine trickler stops this far below the target, for the powder that still lands: raise it when throws "
+              "keep landing over. How a throw is judged is the acceptance threshold's",
      .type = SETTING_NUMBER, CHARGE_FIELD(fine_stop_threshold), .unit = "weight", .min = 0.0f, .max = 10.0f,
+     .applies = "now"},
+    // ADR-026, from issue #170
+    {.name = "acceptance_threshold", .label = "Acceptance threshold", .group = "Thresholds",
+     .short_label = "Acceptance", .edit_step = 0.01f,
+     .about = "A throw is good up to this far from the target, either way, by the weight as the screen shows it; "
+              "further off it is over or under. It judges a throw and the auto-tuner aims for it; it stops no trickler",
+     .type = SETTING_NUMBER, CHARGE_FIELD(acceptance_threshold), .unit = "weight", .min = 0.0f, .max = 10.0f,
      .applies = "now"},
     {.name = "steady_sd_margin", .label = "Steady margin (SD)", .group = "Thresholds",
      .about = "The readings are steady when their standard deviation is below it: for the zero, the cup's removal "
@@ -45,8 +53,9 @@ static const setting_field_t charge_fields[] = {
      .type = SETTING_NUMBER, CHARGE_FIELD(set_point_mean_margin), .unit = "weight", .min = 0.0f, .max = 1.0f,
      .applies = "now"},
     {.name = "decimal_places", .label = "Decimal places", .group = "Display", .short_label = "Decimals",
-     .about = "Decimals of the weight and of the target on the screen. A change keeps each load's target as a "
-              "weight, and is refused when one of them cannot be shown at the new decimals",
+     .about = "Decimals of the weight and of the target on the screen; a throw is judged by the weight at these "
+              "decimals. A change keeps each load's target as a weight, and is refused when one of them cannot be "
+              "shown at the new decimals",
      .type = SETTING_CHOICE, CHARGE_FIELD(decimal_places), SETTING_CHOICES(decimal_places_choices),
      .applies = "now"},
     {.name = "coarse_stop_gate_ratio", .label = "Gate at the coarse stop", .group = "Coarse stop",
@@ -83,7 +92,7 @@ static const setting_field_t charge_fields[] = {
      .type = SETTING_NUMBER, CHARGE_FIELD(precharge_speed_rps), .unit = "rev/s", .min = 0.0f, .max = 100.0f,
      .applies = "now"},
     {.name = "colour_good", .label = "Good throw", .group = "Colours",
-     .about = "The LEDs' colour after a throw within the fine stop threshold",
+     .about = "The LEDs' colour after a throw within the acceptance threshold",
      .type = SETTING_COLOUR, CHARGE_FIELD(neopixel_normal_charge_colour), .applies = "now"},
     {.name = "colour_under", .label = "Under", .group = "Colours",
      .about = "The LEDs' colour while a throw pours, and after one under the target",
@@ -107,9 +116,10 @@ static const setting_field_t charge_fields[] = {
      .nullable = true, .null_held = -1.0f, .applies = "now"},
     // ADR-009 step 2, gate 3: the auto-tuner's switch
     {.name = "auto_tune", .label = "Auto-tune", .group = "Tuning",
-     .about = "After each window of 25 throws the fine Kp and Kd move toward more throws within the tolerance, then "
-              "quicker ones, better ones kept into the powder's profile; a coarse Kp so high its powder overshoots is "
-              "brought down once; a change of target begins it afresh; off, the profile is never changed",
+     .about = "After each window of 25 throws the fine Kp and Kd move toward more good throws, then quicker ones, "
+              "better ones kept into the powder's profile; a coarse Kp so high its powder overshoots is brought down "
+              "once; a change of target or of the acceptance threshold begins it afresh; off, the profile is never "
+              "changed",
      .type = SETTING_BOOLEAN, CHARGE_FIELD(auto_tune), .applies = "the next throw"},
     // ADR-009 step 2: the forecast's switch (the owner, 2026-11-27)
     {.name = "forecast", .label = "Forecast", .group = "Tuning",

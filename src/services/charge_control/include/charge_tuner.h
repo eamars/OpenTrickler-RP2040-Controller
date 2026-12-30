@@ -71,7 +71,7 @@ typedef enum {
 } charge_tuner_axis_t;
 
 typedef struct {
-    double tolerance;                   // the user's: the fine threshold
+    double tolerance;                   // the user's: the verdict's limit (charge_verdict_tolerance; ADR-026)
     double window_errors[CHARGE_TUNER_WINDOW];
     double window_times[CHARGE_TUNER_WINDOW];
     int window_count;

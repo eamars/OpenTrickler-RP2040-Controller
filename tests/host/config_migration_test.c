@@ -216,6 +216,7 @@ static void charge_record(void) {
     defaults.forecast = false;
     defaults.precharge_delay_ms = 500;
     defaults.backlight_follows_status = false;
+    defaults.acceptance_threshold = -1.0f;      // never set (ADR-026)
 
     // v1.21's record as its own build laid it out, each field a value of its own
     uint8_t v121[52];
@@ -257,6 +258,8 @@ static void charge_record(void) {
     memset(&charge, 0, sizeof(charge));
     ok = load_config_layout(CHARGE_ADDR, &charge, &defaults, sizeof(charge), &charge_mode_layout);
     check(ok && memcmp(&charge, &back, sizeof(back)) == 0, "the next start reads it whole");
+    check(charge_mode_set_acceptance(&charge) && charge.acceptance_threshold == 0.04f,
+          "v1.21's fine stop threshold is its acceptance threshold (ADR-026)");
 
     // A layout before v1.21 (v1.16 to v1.18's 48 bytes): not read as a prefix, the defaults
     uint8_t v118[48];
@@ -288,7 +291,8 @@ static void charge_record(void) {
     memcpy(&v213, &v201, sizeof(v213));
     v213.precharge_delay_ms = 1200;
     _Static_assert(offsetof(eeprom_charge_mode_data_t, backlight_follows_status) == 84 &&
-                   sizeof(eeprom_charge_mode_data_t) == 88, "appended at 84, past v2.1's 84 bytes");
+                   offsetof(eeprom_charge_mode_data_t, acceptance_threshold) == 88 &&
+                   sizeof(eeprom_charge_mode_data_t) == 92, "appended at 84 and 88, past v2.1's 84 bytes");
     fake_eeprom_erase();
     save_config_now(CHARGE_ADDR, &v213, 84);
     memset(&charge, 0xff, sizeof(charge));
@@ -301,6 +305,35 @@ static void charge_record(void) {
     save_config_now(CHARGE_ADDR, &charge, sizeof(charge));
     ok = load_config_layout(CHARGE_ADDR, &back, &defaults, sizeof(back), &charge_mode_layout);
     check(ok && back.backlight_follows_status, "the switch, stored on, is read on");
+
+    // v2.1.5's record (88 bytes), its fine stop its own: every field kept, the acceptance threshold given that value
+    // once (ADR-026)
+    static eeprom_charge_mode_data_t v215;
+    memcpy(&v215, &back, sizeof(v215));
+    v215.fine_stop_threshold = 0.055f;
+    fake_eeprom_erase();
+    save_config_now(CHARGE_ADDR, &v215, 88);
+    ok = load_config_layout(CHARGE_ADDR, &charge, &defaults, sizeof(charge), &charge_mode_layout);
+    check(ok && memcmp(&charge, &v215, 85) == 0 && charge.acceptance_threshold == -1.0f,
+          "v2.1.5's charge record: every field kept, the acceptance threshold never set");
+    check(charge_mode_set_acceptance(&charge) && charge.acceptance_threshold == 0.055f,
+          "it is given the record's fine stop threshold");
+    charge.fine_stop_threshold = 0.02f;
+    save_config_now(CHARGE_ADDR, &charge, sizeof(charge));
+    ok = load_config_layout(CHARGE_ADDR, &back, &defaults, sizeof(back), &charge_mode_layout);
+    check(ok && !charge_mode_set_acceptance(&back) && back.acceptance_threshold == 0.055f &&
+          back.fine_stop_threshold == 0.02f, "once: the next start leaves it, the fine stop threshold changed since");
+    // The next version's load reads this record as another version's too: the person's value is not written over
+    fake_eeprom_erase();
+    save_config_now(CHARGE_ADDR, &charge, sizeof(charge));
+    static struct { eeprom_charge_mode_data_t now; float later; } next, next_defaults;
+    memcpy(&next_defaults.now, &defaults, sizeof(defaults));
+    ok = load_config_layout(CHARGE_ADDR, &next, &next_defaults, sizeof(next), &charge_mode_layout) == CONFIG_FOUND_MIGRATED;
+    check(ok && !charge_mode_set_acceptance(&next.now) && next.now.acceptance_threshold == 0.055f,
+          "nor does the next version's, which reads it as another version's record");
+    back = defaults;
+    back.fine_stop_threshold = 0.03f;
+    check(charge_mode_set_acceptance(&back) && back.acceptance_threshold == 0.03f, "a new unit starts with both at 0.03");
 }
 
 

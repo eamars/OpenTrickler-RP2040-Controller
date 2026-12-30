@@ -113,6 +113,10 @@ target_link_libraries(config_migration_test PRIVATE ot::storage ot::charge ot::c
 add_executable(scale_framing_test scale_framing_test.c)
 target_link_libraries(scale_framing_test PRIVATE ot::scale_protocols m)
 
+# A throw's verdict and the fine tube's stop, each on its limit (ADR-026)
+add_executable(charge_verdict_test charge_verdict_test.c)
+target_link_libraries(charge_verdict_test PRIVATE ot::charge_control m)
+
 # A job's steps (ADR-020, gate 3): the calibration's tables checked whole, and given as JSON to the stand-in
 add_executable(job_steps_test job_steps_test.c)
 target_link_libraries(job_steps_test PRIVATE ot::calibration ot::gate_walk ot::job_steps)

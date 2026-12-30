@@ -9,7 +9,7 @@
  * - the coarse is today's: its PID on the reading's error to the target less its threshold, stopped for good once the
  *   reading reaches it, then its back-off;
  * - the fine one's PID works on the forecast's error, within its envelope, and it stops once the reading itself is
- *   within the fine threshold under the target, main's rule (the owner, 2026-11-26: "Legit mistake, must fix"): the
+ *   the fine threshold under the target or nearer, main's rule (the owner, 2026-11-26: "Legit mistake, must fix"): the
  *   throw is never cut on the forecast (the owner, 2026-11-26: "perhaps just don't cut the
  *   throw ... push all potential failure mode to overcharge"; "Yes, build it"). Past the forecast's target its PID
  *   asks nothing and it creeps at its least until the reading is within the threshold. No top-up.
@@ -61,8 +61,8 @@ typedef struct {
     charge_channel_t coarse;
     charge_channel_t fine;              // its least: step 1's, the fine tube's least speed for this powder
     float coarse_threshold;             // the coarse tube stops for good at the target less this
-    float fine_threshold;               // the throw stops once the reading is less than this under the target, as
-                                        // main's charge loop does (the owner, 2026-11-26: the user's tolerance)
+    float fine_threshold;               // the throw stops once the reading is this far under the target or nearer,
+                                        // both to 0.001 (ADR-026); how it is judged is charge_verdict.h's
     bool backoff_enable;                // the coarse tube turned back once stopped, as today
     float backoff_turns;
     float backoff_rps;                  // 0: at the coarse tube's least
@@ -124,6 +124,7 @@ typedef struct {
 
     double start_ms;
     double target;
+    double stop_at;                     // the reading that ends the throw: worked out once, as the throw starts
     double coarse_target;
     double coarse_integral;
     double fine_integral;

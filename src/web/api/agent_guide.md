@@ -15,7 +15,7 @@ A weight is a number in whatever unit the scale shows; nothing here names that u
 
 ## The auto-tuner first
 
-`settings/charge` `auto_tune`: on, the unit moves the fine kp and kd itself, judging windows of 25 throws at one target, and stores better gains into the powder's profile. It begins afresh at a restart, at a change of powder or target, and when the gains are changed. If it is off, offer it before tuning by hand. While you move the gains yourself, turn it off, and say so.
+`settings/charge` `auto_tune`: on, the unit moves the fine kp and kd itself, judging windows of 25 throws at one target, and stores better gains into the powder's profile. It begins afresh at a restart, at a change of powder, target or `acceptance_threshold`, and when the gains are changed. If it is off, offer it before tuning by hand. While you move the gains yourself, turn it off, and say so.
 
 ## Reading a throw
 
@@ -26,6 +26,7 @@ A weight is a number in whatever unit the scale shows; nothing here names that u
 - **Over, with `fine_s` near 0 or null:** the coarse trickler poured past the target. Raise `coarse_stop_threshold` (`settings/charge`), or lower `coarse_kp`.
 - **Over, with a high `fine_stop.rps`:** the fine trickler was too fast at its stop. Lower `fine_kp`, by a tenth at a time, or `fine_min_speed_rps` by a quarter.
 - **Over, with a large `fall`:** powder landed after the stop. Lower the fine trickler's speed near the end, as above.
+- **Over or under by about the same each throw:** set `fine_stop_threshold` (`settings/charge`) to the median `fall`.
 - **Good but slow (`elapsed_s` past 13 s, or `coarse_s` past 8 s):** raise `fine_kp` or `coarse_kp` a little.
 - **Over, with `fine_ki` above 0:** lower `fine_ki` toward 0.
 
@@ -33,7 +34,7 @@ A weight is a number in whatever unit the scale shows; nothing here names that u
 
 The gains and speeds are the powder profile's (`powder_profiles/{id}`), the thresholds the charge's (`settings/charge`). Change one thing at a time and judge it over 10 throws: 9 good is done. Two overs in 10: lower `fine_kp` by a tenth, or `fine_min_speed_rps` by a quarter, at most three times, then tell the person what you found.
 
-`fine_stop_threshold` is also the tolerance a throw is judged by: change it only at the person's word. To suggest one, take the median `fall` and a value half a scale step off a multiple of the step.
+`fine_stop_threshold` is how far below the target the fine trickler stops, for the powder still to land: yours to tune. `acceptance_threshold` is how far off, either way, a throw is still good: the person's own limit, changed only at their word.
 
 A setting is written by `PATCH`, live at once and not stored: each write is the real thing, as the unit has no trial mode. The reply opens with `ignored` when it names a field the resource does not have: check it after each write. It is refused (409 `busy`) while a throw runs, from its zero to its verdict: write as soon as a held read gives you the verdict, before the cup is back; refused, write again after the next verdict. Each record's `gains` and thresholds are what that throw was thrown on: judge a change by them, not by when you wrote it. Each settings reply says whether it is `saved`.
 

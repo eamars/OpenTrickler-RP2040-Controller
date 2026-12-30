@@ -2985,7 +2985,8 @@ static const char *const api_v1_schema_throw[] = {
     "{\"name\":\"pauses\",\"about\":\"for want of readings\"}",
     "{\"name\":\"gains\",\"about\":\"coarse and fine kp, ki, kd it was thrown on; by: profile, or auto_tune (the "
     "auto-tuner's trial, in no settings resource)\"}",
-    "{\"name\":\"coarse_threshold\"},{\"name\":\"fine_threshold\"},{\"name\":\"forecast\"},{\"name\":\"auto_tune\"},"
+    "{\"name\":\"coarse_threshold\"},{\"name\":\"fine_threshold\"},{\"name\":\"acceptance_threshold\"},"
+    "{\"name\":\"forecast\"},{\"name\":\"auto_tune\"},"
     "{\"name\":\"backoff\",\"about\":\"the charge's settings it was thrown on\"}",
 };
 

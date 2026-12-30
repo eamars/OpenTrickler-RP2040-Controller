@@ -1442,10 +1442,12 @@ static const menu_row_t rows_scale[] = {
 static const menu_page_t page_scale = {.id = "settings/scale", .title = "Scale", .rows = rows_scale,
                                        .row_count = ROW_COUNT(rows_scale)};
 
-// The charge's two stop thresholds: what a person who only uses the screen sees the effect of (the owner); and step
-// 2's two switches, the auto-tuner's (ADR-009 step 2, gate 3) and the forecast's beside it (the owner, 2026-11-27)
+// The charge's two stop thresholds and how a throw is judged (ADR-026): what a person who only uses the screen sees the
+// effect of (the owner); and step 2's two switches, the auto-tuner's (ADR-009 step 2, gate 3) and the forecast's
+// beside it (the owner, 2026-11-27)
 static const menu_row_t rows_charge_settings[] = {
     {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/charge", .name = "fine_stop_threshold"},
+    {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/charge", .name = "acceptance_threshold"},
     {.kind = ROW_STEP, .value = value_setting_step, .path = "settings/charge", .name = "coarse_stop_threshold"},
     {.kind = ROW_TOGGLE, .value = value_setting_toggle, .act = act_toggle, .path = "settings/charge",
      .name = "auto_tune"},
