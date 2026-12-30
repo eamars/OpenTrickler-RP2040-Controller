@@ -1,6 +1,6 @@
 # ADR-026: an acceptance threshold of its own, and weights compared as they are read
 
-Status: **Open.** Drafted and approved 2026-12-30. Its gate is built and proven the same day, on the PC, the Pico W and the ESP32-S3-Pico ([progress](progress.md)); the owner's try is left. Read in the code at `a3c32b03` (main, v2.1.5) before it was built.
+Status: **Built** 2026-12-30, its one gate proven on the PC, the Pico W and the ESP32-S3-Pico the day it was drafted and approved ([progress](progress.md)). The owner's own try, the LEDs' colour among it, is at the PR's review. Read in the code at `a3c32b03` (main, v2.1.5) before it was built.
 
 ## What we want
 
@@ -162,4 +162,4 @@ One unit is enough (the application layer), on the simulated scale, when the own
 
 ## At the end
 
-The gate is closed when the proof above has passed and the owner has tried it. A reply to issue #170 is drafted for the owner to post: both settings, that 0.01 now means 0.01, and what to set for a stop 0.03 or 0.04 early.
+The gate is closed when the proof above has passed; the owner tries it at the PR's review. A reply to issue #170 is drafted for the owner to post: both settings, that 0.01 now means 0.01, and what to set for a stop 0.03 or 0.04 early.

@@ -37,7 +37,9 @@ The units' settings were put back as copied before, their acceptance at 0.03; bo
 
 **Found, not of this change:** `sim lag` takes its buffer from the heap and does not clear it, so the first throw after it can weigh anything (1.9e31 on the ESP32). It is the bench's own command, since ADR-016.
 
-## Left
+## Closed, 2026-12-30
+
+Closed in its branch before its PR. Left for the PR's review and after:
 
 - **The owner's try,** the LEDs' colour among it: it follows the same verdict in the code and was not watched.
 - **Real powder:** how well a unit groups with a given pair is not shown by any of this.
