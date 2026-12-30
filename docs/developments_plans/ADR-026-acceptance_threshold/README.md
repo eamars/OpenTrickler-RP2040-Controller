@@ -1,6 +1,6 @@
 # ADR-026: an acceptance threshold of its own, and weights compared as they are read
 
-Status: **Open.** Drafted and approved 2026-12-30. Its gate is built and proven on the PC the same day ([progress](progress.md)); the unit's runs are left. Read in the code at `a3c32b03` (main, v2.1.5) before it was built.
+Status: **Open.** Drafted and approved 2026-12-30. Its gate is built and proven the same day, on the PC, the Pico W and the ESP32-S3-Pico ([progress](progress.md)); the owner's try is left. Read in the code at `a3c32b03` (main, v2.1.5) before it was built.
 
 ## What we want
 
