@@ -183,7 +183,7 @@ jobs:
         } | tee -a "$GITHUB_STEP_SUMMARY"
 
     - name: The Pico W's image, from the build job
-      uses: actions/download-artifact@v7
+      uses: actions/download-artifact@v8
       with:
         name: pico_w_package
         path: pico_w_package
@@ -229,7 +229,7 @@ jobs:
         fetch-depth: 0          # the version comes from git describe, which needs the history and tags
 
     - name: Every target's images, from both jobs
-      uses: actions/download-artifact@v7
+      uses: actions/download-artifact@v8
       with:
         pattern: "*_release_builds"
         merge-multiple: true
